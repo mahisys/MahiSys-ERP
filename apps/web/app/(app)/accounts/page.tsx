@@ -3,6 +3,8 @@ import { Fragment, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Button, Card, CardTitle, EmptyState, KpiCard, PageHeader, Pill, Row, Table, Tabs, formatDate, formatDayMonth, formatLakh, formatMoney, humanize, toPaise, useToast } from '@mahisys/ui';
 import { useApi } from '@/lib/hooks';
+import { post } from '@/lib/api';
+import { useQueryClient } from '@tanstack/react-query';
 import { entityHref } from '@/lib/links';
 
 interface TbRow { account_id: string; code: string; name: string; group_id: string; group_code: string; group_name: string; nature: string; opening_paise: string; debit_paise: string; credit_paise: string; closing_paise: string }
@@ -15,7 +17,78 @@ interface Chart { groups: { id: string; name: string }[]; accounts: { id: string
 interface LedgerRes { opening_paise: string; closing_paise: string; rows: { id: string; doc_date: string; debit_paise: string; credit_paise: string; running_paise: string; source_type: string | null; source_id: string | null; voucher: { doc_no: string; voucher_type: string; narration: string | null } }[] }
 interface Voucher { id: string; doc_no: string; doc_date: string; voucher_type: string; narration: string | null; source_type: string | null; source_id: string | null; lines: { debit_paise: string; credit_paise: string }[] }
 
-type Tab = 'gl' | 'tb' | 'pl' | 'bs' | 'day';
+type Tab = 'gl' | 'tb' | 'pl' | 'bs' | 'day' | 'bank';
+interface Bank { id: string; bank_name: string; account_no_masked: string; ifsc: string | null; ledger_account_id: string }
+interface Brs { as_of: string; balance_per_books_paise: string; balance_per_bank_paise: string; unpresented: { voucher: string; date: string; amount_paise: string; narration: string | null }[]; not_in_books: { date: string; description: string | null; amount_paise: string }[]; reconciles: boolean }
+
+function BankReco() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const banks = useApi<Bank[]>('/accounts/banks');
+  const [sel, setSel] = useState<string | null>(null);
+  const bank = banks.data?.find((b) => b.id === sel) ?? banks.data?.[0];
+  const brs = useApi<Brs>(bank ? `/accounts/banks/${bank.id}/brs` : null);
+  const b = brs.data;
+  const importCsv = async (file: File) => {
+    try {
+      const r = await post<{ imported?: number; matched?: number }>(`/accounts/banks/${bank!.id}/statement`, { csv: await file.text() });
+      toast(`Statement imported${r?.imported !== undefined ? `: ${r.imported} lines` : ''}${r?.matched !== undefined ? `, ${r.matched} matched automatically` : ''}.`, 'ok');
+      qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('/accounts/banks') });
+    } catch (e) {
+      toast((e as Error).message, 'bad');
+    }
+  };
+  return (
+    <>
+      <Card flex={1} style={{ minWidth: 260 }}>
+        <CardTitle>Bank accounts</CardTitle>
+        {(banks.data ?? []).length === 0 && <EmptyState title={banks.isLoading ? 'Loading…' : 'No bank accounts'} />}
+        {(banks.data ?? []).map((x) => (
+          <div key={x.id} className="li" style={{ cursor: 'pointer', fontWeight: bank?.id === x.id ? 700 : 400 }} onClick={() => setSel(x.id)}>
+            <span>{x.bank_name}</span>
+            <span className="m">{x.account_no_masked}</span>
+          </div>
+        ))}
+        {bank && (
+          <label className="btn" style={{ marginTop: 12, cursor: 'pointer' }}>
+            Import statement (CSV)
+            <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ''; }} />
+          </label>
+        )}
+      </Card>
+      <Card flex={3}>
+        <div className="ct">
+          <span>{bank ? `Bank reconciliation · ${bank.bank_name} ${bank.account_no_masked}` : 'Bank reconciliation'}</span>
+          {b && (b.reconciles ? <Pill tone="g">Reconciles</Pill> : <Pill tone="r">Difference to explain</Pill>)}
+        </div>
+        {!b ? (
+          <EmptyState title={brs.isLoading ? 'Loading…' : 'Pick a bank account'} />
+        ) : (
+          <>
+            <div style={{ display: 'flex', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+              <div className="fld" style={{ flex: 1, margin: 0 }}><small>Balance as per books</small><b>{formatMoney(b.balance_per_books_paise, { decimals: 2 })}</b></div>
+              <div className="fld" style={{ flex: 1, margin: 0 }}><small>Balance as per bank</small><b>{formatMoney(b.balance_per_bank_paise, { decimals: 2 })}</b></div>
+              <div className="fld" style={{ flex: 1, margin: 0 }}><small>As on</small><b>{formatDate(b.as_of)}</b></div>
+            </div>
+            <div className="ct">Entered in books, not yet in the bank</div>
+            <Table rowKey={(r) => `${r.voucher}-${r.date}`} rows={b.unpresented} empty={<EmptyState title="Nothing pending" />} columns={[
+              { key: 'd', header: 'Date', render: (r) => formatDayMonth(r.date) },
+              { key: 'v', header: 'Voucher', render: (r) => <b>{r.voucher}</b> },
+              { key: 'n', header: 'Narration', render: (r) => r.narration ?? '—' },
+              { key: 'a', header: 'Amount ₹', num: true, render: (r) => formatMoney(r.amount_paise, { plain: true, decimals: 2 }) },
+            ]} />
+            <div className="ct" style={{ marginTop: 14 }}>In the bank, not yet in books</div>
+            <Table rowKey={(r) => `${r.date}-${r.description}-${r.amount_paise}`} rows={b.not_in_books} empty={<EmptyState title="Nothing pending" />} columns={[
+              { key: 'd', header: 'Date', render: (r) => formatDayMonth(r.date) },
+              { key: 'n', header: 'Description', render: (r) => r.description ?? '—' },
+              { key: 'a', header: 'Amount ₹', num: true, render: (r) => formatMoney(r.amount_paise, { plain: true, decimals: 2 }) },
+            ]} />
+          </>
+        )}
+      </Card>
+    </>
+  );
+}
 
 const big = (v: string | null | undefined) => toPaise(v) ?? 0n;
 const drcr = (p: bigint) => `${formatLakh(p < 0n ? -p : p, 2)} ${p < 0n ? 'Cr' : p > 0n ? 'Dr' : ''}`.trim();
@@ -138,7 +211,7 @@ export default function AccountsPage() {
   return (
     <>
       <PageHeader
-        title={`Accounts · ${{ gl: 'General ledger', tb: 'Trial balance', pl: 'Profit and loss', bs: 'Balance sheet', day: 'Day book' }[tab]}`}
+        title={`Accounts · ${{ gl: 'General ledger', tb: 'Trial balance', pl: 'Profit and loss', bs: 'Balance sheet', day: 'Day book', bank: 'Bank reconciliation' }[tab]}`}
         sub={`${fy} · figures in ₹ lakh · every voucher posted from its source document`}
         actions={
           <>
@@ -153,7 +226,7 @@ export default function AccountsPage() {
         <KpiCard label="Payables" value={formatMoney(pay, { compact: true })} tone="b" note="Vendor control account" />
         <KpiCard label="Profit, this year" value={formatMoney(profit, { compact: true })} tone={profit >= 0n ? 'g' : 'r'} note={sales ? `${(Number((profit * 1000n) / sales) / 10).toFixed(1)}% of sales` : 'No sales yet'} />
       </Row>
-      <Tabs<Tab> tabs={[{ key: 'gl', label: 'General ledger' }, { key: 'tb', label: 'Trial balance' }, { key: 'pl', label: 'Profit and loss' }, { key: 'bs', label: 'Balance sheet' }, { key: 'day', label: 'Day book' }]} value={tab} onChange={setTab} />
+      <Tabs<Tab> tabs={[{ key: 'gl', label: 'General ledger' }, { key: 'tb', label: 'Trial balance' }, { key: 'pl', label: 'Profit and loss' }, { key: 'bs', label: 'Balance sheet' }, { key: 'day', label: 'Day book' }, { key: 'bank', label: 'Bank reconciliation' }]} value={tab} onChange={setTab} />
       <Row style={{ flex: 1 }}>
         {tab === 'tb' && (
           <Card flex={3}>
@@ -274,7 +347,8 @@ export default function AccountsPage() {
             />
           </Card>
         )}
-        {tab !== 'gl' && (
+        {tab === 'bank' && <BankReco />}
+        {tab !== 'gl' && tab !== 'bank' && (
           <div className="f2" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
             <BalanceSheetMini bs={bs.data} />
             <LedgerCard accountId={ledgerId} name={ledgerName} flex={1} />

@@ -113,6 +113,20 @@ async function main() {
   const so2 = await call('sales', 'post', `/sales/customer-pos/${cpo2.id}/order`, { plant_id: s.plantId });
   await approveAll(so2.id);
 
+  // ── RFQ for SS316 castings: three vendors invited, two have quoted ──
+  clock.set(at('2026-11-30', '11:00'));
+  const rfq = await call('purchase', 'post', '/purchase/rfqs', { deadline: '2026-12-04', vendor_ids: [s.vendors.QUORRA, s.vendors.HALVORA, s.vendors.MIVON], lines: [{ item_id: s.items['CAST-IC'], qty: 600 }] });
+  await call('purchase', 'post', `/purchase/rfqs/${rfq.id}/quotes`, { vendor_id: s.vendors.QUORRA, item_id: s.items['CAST-IC'], rate_paise: '41000', lead_time_days: 21, freight_paise: '800000' });
+  await call('purchase', 'post', `/purchase/rfqs/${rfq.id}/quotes`, { vendor_id: s.vendors.HALVORA, item_id: s.items['CAST-IC'], rate_paise: '43500', lead_time_days: 12, freight_paise: '0' });
+
+  // ── Plan for the week: a second flange batch scheduled on the board (gives plan bars) ──
+  clock.set(at('2026-11-30', '15:00'));
+  const plan = await call('planner', 'post', '/production/work-orders', { plant_id: s.plantId, item_id: s.items['FB-80'], qty: 60 });
+  await call('planner', 'post', `/production/work-orders/${plan.id}/release`);
+  const pcards = await prisma.job_card.findMany({ where: { work_order_id: plan.id, is_outside: false }, orderBy: { seq: 'asc' } });
+  const slots: Array<[number, string, string]> = [[0, 'BS-1', '2026-11-30T06:00'], [1, 'CNC-2', '2026-12-01T06:00'], [2, 'VMC-4', '2026-12-02T06:00']];
+  for (const [k, m, t] of slots) await call('planner', 'post', '/planning/schedule', { job_card_id: pcards[k].id, machine_id: s.machines[m], start_at: new Date(`${t}:00+05:30`).toISOString() });
+
   // ── Today, 1 Dec: shop floor running, VMC-3 down, enquiry waiting ──
   clock.set(at('2026-12-01', '06:20'));
   await call('operator', 'post', '/production/downtime', { machine_id: s.machines['VMC-3'], reason_code: 'breakdown', start_at: at('2026-12-01', '06:20').toISOString(), note: 'Spindle overheating alarm' });

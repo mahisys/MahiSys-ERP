@@ -437,6 +437,8 @@ model import_job {
 
 model outbox_event {
   id           String    @id @default(uuid()) @db.Uuid
+  /// Strict delivery order: occurred_at is identical for events written in one transaction.
+  seq          BigInt    @default(autoincrement())
   type         String
   occurred_at  DateTime  @default(now())
   company_id   String    @db.Uuid
@@ -450,6 +452,7 @@ model outbox_event {
   last_error   String?
 
   @@index([dispatched_at, occurred_at])
+  @@index([seq])
 }
 
 model event_consumption {

@@ -114,7 +114,7 @@ export default function ProductionPage() {
             {job ? (
               <>
                 <div className="ait">
-                  {items.name(job.work_order?.item_id)} · {job.doc_no}
+                  {job.work_order?.item_id ? `${items.name(job.work_order.item_id)} · ` : ''}{job.doc_no}
                   <br />
                   Planned {formatQty(job.planned_qty)} · Done {formatQty(job.good_qty)} · Std cycle {formatQty(job.cycle_minutes)} min
                 </div>
@@ -131,7 +131,7 @@ export default function ProductionPage() {
                   ))}
                 </div>
                 <div className="ait">
-                  Planned {formatDayMonth(job.planned_start)} {job.planned_start ? formatTime(job.planned_start) : ''} to {formatDayMonth(job.planned_end)}. The operator scans the job card QR on a phone or tablet, in Marathi, Hindi or English.
+                  {job.planned_start ? `Planned ${formatDayMonth(job.planned_start)} ${formatTime(job.planned_start)} to ${formatDayMonth(job.planned_end)}. ` : 'Not yet placed on the schedule board. '}The operator scans the job card QR on a phone or tablet, in Marathi, Hindi or English.
                 </div>
                 <Link className="btn cy" style={{ width: '100%', justifyContent: 'flex-start' }} href={`/operator?token=${encodeURIComponent(job.qr_token)}`}>
                   Open on operator screen →

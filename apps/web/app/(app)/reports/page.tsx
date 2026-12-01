@@ -149,7 +149,7 @@ export default function ReportsPage() {
           </div>
           <div className="conn" />
           <div className="card" style={{ minWidth: 0 }}>
-            <CardTitle action={result ? `${result.rows.length} rows${result.truncated ? ' (first part)' : ''}` : undefined}>Result</CardTitle>
+            <CardTitle action={result ? `${result.rows.length} row${result.rows.length === 1 ? "" : "s"}${result.truncated ? ' (first part)' : ''}` : undefined}>Result</CardTitle>
             {!result ? (
               <EmptyState title="Run the report to see the rows">Totals are added for amounts and quantities.</EmptyState>
             ) : (

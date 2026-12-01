@@ -75,7 +75,7 @@ export class EventBus {
     for (let round = 0; round < 50; round++) {
       const batch = await this.prisma.outbox_event.findMany({
         where: { dispatched_at: null, attempts: { lt: 10 } },
-        orderBy: [{ occurred_at: 'asc' }, { id: 'asc' }],
+        orderBy: { seq: 'asc' },
         take: limit,
       });
       if (!batch.length) break;

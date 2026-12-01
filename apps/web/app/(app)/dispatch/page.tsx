@@ -1,10 +1,10 @@
 'use client';
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Button, Card, CardTitle, DarkPanel, AttentionItem, EmptyState, KpiCard, Modal, PageHeader, Pill, Row, Stepper, Table, formatDate, formatDayMonth, formatMoney, formatQty, formatTime, humanize, type Column, type Step } from '@mahisys/ui';
+import { Button, Card, CardTitle, DarkPanel, AttentionItem, EmptyState, KpiCard, ListItem, Modal, PageHeader, Pill, Row, Stepper, Table, useToast, formatDate, formatDayMonth, formatMoney, formatQty, formatTime, humanize, type Column, type Step } from '@mahisys/ui';
 import { ListCard } from '@/components/ListCard';
 import { Field } from '@/components/Field';
-import type { Paged } from '@/lib/api';
+import { openFile, uploadFile, type Paged } from '@/lib/api';
 import { istToday, useAction, useApi, useLookup, usePlantId } from '@/lib/hooks';
 import type { DocRow } from '@/lib/types';
 
@@ -54,7 +54,18 @@ export default function DispatchPage() {
   const invoices = useApi<Paged<Invoice>>('/dispatch/invoices', { pageSize: 500, sort: '-doc_date' });
   const noIrn = useApi<unknown[]>('/dispatch/einvoice/without-irn');
   const detail = useApi<InvoiceDetail>(sel ? `/dispatch/invoices/${sel}` : null);
-  const pod = useAction<string>((id) => `/dispatch/invoices/${id}/pod`, { body: () => ({}), invalidate: ['/dispatch'], success: 'Proof of delivery recorded.' });
+  const pod = useAction<{ id: string; file_id?: string }>((b) => `/dispatch/invoices/${b.id}/pod`, { body: (b) => ({ file_id: b.file_id }), invalidate: ['/dispatch', '/files'], success: 'Proof of delivery recorded.' });
+  const podFiles = useApi<{ id: string; name: string; created_at: string }[]>(sel ? '/files' : null, { entity_type: 'invoice', entity_id: sel });
+  const toast = useToast();
+  const uploadPod = async (file: File) => {
+    if (!sel) return;
+    try {
+      const f = await uploadFile(file, 'invoice', sel);
+      pod.mutate({ id: sel, file_id: f.id });
+    } catch (e) {
+      toast((e as Error).message, 'bad');
+    }
+  };
 
   const month = istToday().slice(0, 7);
   const k = useMemo(() => {
@@ -111,7 +122,17 @@ export default function DispatchPage() {
           <Card>
             <CardTitle action={d ? 'Open e-invoice' : undefined} href={d ? `/einvoice/${d.id}` : undefined}>Documents — generated together</CardTitle>
             {d ? <Stepper steps={steps} /> : <EmptyState title={sel ? 'Loading…' : 'Pick an invoice'} />}
-            {d && <Button style={{ marginTop: 10 }} onClick={() => pod.mutate(d.id)}>Record proof of delivery</Button>}
+            {d && (
+              <div style={{ marginTop: 10 }}>
+                {(podFiles.data ?? []).map((f) => (
+                  <ListItem key={f.id} title={f.name} subtitle={`Proof of delivery · ${formatDate(f.created_at)}`} right={<button className="link" onClick={() => openFile(f.id).catch((e: Error) => toast(e.message, 'bad'))}>Open</button>} />
+                ))}
+                <label className="btn" style={{ cursor: 'pointer', marginTop: 6 }}>
+                  Upload proof of delivery
+                  <input type="file" accept="image/*,application/pdf" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadPod(f); e.target.value = ''; }} />
+                </label>
+              </div>
+            )}
           </Card>
           <DarkPanel tag="AFTER DISPATCH" title="What happens next, by itself">
             <AttentionItem>Customer gets invoice, e-way bill and test certificate on WhatsApp and email.</AttentionItem>

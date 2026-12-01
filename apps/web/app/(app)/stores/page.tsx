@@ -132,7 +132,7 @@ export default function StoresPage() {
       />
       <Row>
         <KpiCard label="Stock value" value={formatMoney(k.value, { compact: true })} tone="a" note={`Non-moving ${formatMoney(k.nonMoving, { compact: true })}`} />
-        <KpiCard label="Lots on QC hold" value={queue.data?.incoming.length ?? 0} tone="b" note={`${atGate.length} vehicles at gate`} />
+        <KpiCard label="Lots on QC hold" value={queue.data?.incoming.length ?? 0} tone="b" note={`${atGate.length} vehicle${atGate.length === 1 ? "" : "s"} at gate`} />
         <KpiCard label="Issues pending" value={ready.data?.length ?? 0} tone="b" note="Job cards ready for material" />
         <KpiCard label="Below reorder" value={reorder.data?.length ?? 0} tone={reorder.data?.length ? 'r' : 'g'} note={reorder.data?.length ? 'Indents auto-raised' : 'All above reorder level'} />
       </Row>

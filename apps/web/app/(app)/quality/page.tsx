@@ -7,6 +7,23 @@ import type { Paged } from '@/lib/api';
 import { istToday, useAction, useApi, useLookup, can, useMe } from '@/lib/hooks';
 import type { DocRow, WorkOrder } from '@/lib/types';
 
+interface Capa extends DocRow { ncr_id: string | null; complaint_id: string | null; root_cause: string; action: string; due_date: string | null; effectiveness_due?: string | null }
+interface Complaint extends DocRow { customer_id: string; description: string; item_id: string | null }
+
+function CapaModal({ ncr, onClose }: { ncr: { id: string; doc_no: string; defect: string } | null; onClose: () => void }) {
+  const [f, setF] = useState({ root_cause: '', action: '', due_date: '' });
+  const save = useAction<void>(() => '/quality/capas', { body: () => ({ ncr_id: ncr!.id, ...f }), invalidate: ['/quality'], success: 'CAPA opened. The owner has a task with the due date.' });
+  if (!ncr) return null;
+  return (
+    <Modal open title={`Open CAPA · ${ncr.doc_no}`} onClose={onClose} actions={<Button variant="primary" disabled={f.root_cause.length < 3 || f.action.length < 3 || !f.due_date || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: onClose })}>Open CAPA</Button>}>
+      <div className="sub" style={{ marginTop: 0, marginBottom: 12 }}>{ncr.defect}</div>
+      <Field label="Root cause" id="c-rc"><input id="c-rc" className="inp" value={f.root_cause} onChange={(e) => setF({ ...f, root_cause: e.target.value })} /></Field>
+      <Field label="Corrective action" id="c-ac"><input id="c-ac" className="inp" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value })} /></Field>
+      <Field label="Root-cause / action due date" id="c-dd"><input id="c-dd" className="inp" type="date" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} /></Field>
+    </Modal>
+  );
+}
+
 interface Ncr extends DocRow { item_id: string; lot_id: string | null; vendor_id: string | null; qty: string; defect: string; cost_paise: string; disposition: string | null; source_type: string }
 interface GrnLine { id: string; item_id: string; received_qty?: string; accepted_qty?: string; qty?: string; heat_no?: string | null; grn: { doc_no: string; doc_date: string; vendor_id: string } }
 interface Queue { incoming: GrnLine[]; final: WorkOrder[] }
@@ -44,7 +61,8 @@ function InspectModal({ row, onClose }: { row: QueueRow | null; onClose: () => v
 
 export default function QualityPage() {
   const me = useMe();
-  const [tab, setTab] = useState<'queue' | 'ncrs'>('queue');
+  const [tab, setTab] = useState<'queue' | 'ncrs' | 'capa'>('queue');
+  const [capaFor, setCapaFor] = useState<Ncr | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [inspect, setInspect] = useState<QueueRow | null>(null);
   const items = useLookup('item');
@@ -52,6 +70,8 @@ export default function QualityPage() {
   const queue = useApi<Queue>('/quality/queue');
   const ncrs = useApi<Paged<Ncr>>('/quality/ncrs', { pageSize: 500, sort: '-doc_date' });
   const wos = useApi<Paged<WorkOrder>>('/production/work-orders', { pageSize: 500, sort: '-doc_date' });
+  const capaDone = useAction<string>((id) => `/quality/capas/${id}/done`, { body: () => ({}), invalidate: ['/quality'], success: 'Action marked done. Effectiveness check is scheduled.' });
+  const capaVerify = useAction<{ id: string; effective: boolean }>((b) => `/quality/capas/${b.id}/verify`, { body: (b) => ({ effective: b.effective, note: b.effective ? 'Verified effective' : 'Not effective; reopen' }), invalidate: ['/quality'], success: 'Effectiveness recorded.' });
   const dispose = useAction<{ id: string; disposition: string }>((b) => `/quality/ncrs/${b.id}/disposition`, { body: (b) => ({ disposition: b.disposition }), invalidate: ['/quality', '/stores', '/home'], success: 'Disposition recorded. Follow-up tasks were created.' });
 
   const rows: QueueRow[] = useMemo(() => [
@@ -88,7 +108,7 @@ export default function QualityPage() {
         <KpiCard label="Cost if scrapped" value={formatMoney(k.cost, { compact: true })} tone="r" note="Open NCRs" />
         <KpiCard label="First-pass yield" value={k.fpy === null ? '—' : `${k.fpy}%`} tone="g" note="Across work orders" />
       </Row>
-      <Tabs tabs={[{ key: 'queue', label: 'Inspection queue' }, { key: 'ncrs', label: 'NCRs' }]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ key: 'queue', label: 'Inspection queue' }, { key: 'ncrs', label: 'NCRs' }, { key: 'capa', label: 'Complaints and CAPA' }]} value={tab} onChange={setTab} />
       <Row style={{ flex: 1 }}>
         {tab === 'queue' ? (
           <Card flex={3}>
@@ -108,6 +128,38 @@ export default function QualityPage() {
               ]}
             />
           </Card>
+        ) : tab === 'capa' ? (
+          <div className="f3" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <ListCard<Capa>
+              title="CAPA"
+              path="/quality/capas"
+              exportName="capas"
+              defaultSort="-created_at"
+              searchPlaceholder="Search CAPA, cause or action"
+              columns={[
+                { key: 'n', header: 'CAPA', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
+                { key: 'rc', header: 'Root cause', render: (r) => r.root_cause },
+                { key: 'a', header: 'Action', render: (r) => r.action },
+                { key: 'd', header: 'Due', sort: 'due_date', render: (r) => formatDayMonth(r.due_date) },
+                { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} /> },
+                { key: 'x', header: '', render: (r) => (r.status === 'open' ? <Button small onClick={() => capaDone.mutate(r.id)}>Action done</Button> : r.status === 'verification' ? <span style={{ display: 'flex', gap: 6 }}><Button small variant="primary" onClick={() => capaVerify.mutate({ id: r.id, effective: true })}>Effective</Button><Button small onClick={() => capaVerify.mutate({ id: r.id, effective: false })}>Not effective</Button></span> : null) },
+              ]}
+            />
+            <ListCard<Complaint>
+              title="Customer complaints"
+              path="/quality/complaints"
+              exportName="complaints"
+              defaultSort="-doc_date"
+              searchPlaceholder="Search complaint"
+              columns={[
+                { key: 'n', header: 'Complaint', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
+                { key: 'c', header: 'Customer', sort: 'customer_id', render: (r) => r.customer_name ?? '—' },
+                { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
+                { key: 'x', header: 'Description', render: (r) => r.description },
+                { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} /> },
+              ]}
+            />
+          </div>
         ) : (
           <ListCard<Ncr> title="Non-conformance reports" path="/quality/ncrs" exportName="ncrs" defaultSort="-doc_date" columns={ncrCols} searchPlaceholder="Search NCR or defect" onRowClick={(r) => setSel(r.id)} selectedKey={sel} onLoaded={onLoaded} />
         )}
@@ -130,6 +182,11 @@ export default function QualityPage() {
                   </div>
                 </>
               )}
+              {can(me.data, 'ncr', 'approve') && (
+                <AttentionItem>
+                  Repeat defect or systemic cause? <button className="link" style={{ color: '#3DE2E5' }} onClick={() => setCapaFor(ncr)}>Open CAPA with root-cause date →</button>
+                </AttentionItem>
+              )}
             </>
           ) : (
             <AttentionItem>{tab === 'queue' ? 'Open the NCRs tab to review and dispose of rejected lots.' : 'Pick an NCR from the list.'}</AttentionItem>
@@ -138,6 +195,7 @@ export default function QualityPage() {
         </DarkPanel>
       </Row>
       <InspectModal row={inspect} onClose={() => setInspect(null)} />
+      <CapaModal ncr={capaFor} onClose={() => setCapaFor(null)} />
     </>
   );
 }

@@ -133,6 +133,9 @@ export class TaskEngine implements OnModuleInit {
       },
     });
     for (const t of open) {
+      const p = (e.payload ?? {}) as any;
+      const tp = ((t.context as any)?.payload ?? {}) as any;
+      if (t.type === 'approval' && e.type === 'approval.decided' && p.approval_id && (tp.approval_id !== p.approval_id || Number(tp.level) !== Number(p.level))) continue;
       await tx.task.update({ where: { id: t.id }, data: { status: 'done', done_at: e.occurred_at, closed_by_event_id: e.id, next_reminder_at: null, next_escalation_at: null } });
       await tx.task_event.create({ data: { task_id: t.id, kind: 'closed', note: `Closed by ${e.type}` } });
     }

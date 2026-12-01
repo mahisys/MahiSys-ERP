@@ -92,7 +92,7 @@ function Operator() {
 
   useEffect(() => {
     if (!getToken()) {
-      router.replace(`/login?next=${encodeURIComponent('/operator' + window.location.search)}`);
+      router.replace(`/login?otp=1&next=${encodeURIComponent('/operator' + window.location.search)}`);
       return;
     }
     let saved: string | null = null;

@@ -56,6 +56,8 @@ export function EinvoiceView({ id }: { id: string }) {
   const customers = useLookup('customer');
   const inv = useApi<Invoice>(`/dispatch/invoices/${id}`);
   const recent = useApi<Paged<ListInv>>('/dispatch/invoices', { pageSize: 200, sort: '-doc_date' });
+  const monthStart = `${istToday().slice(0, 8)}01`;
+  const gstr1 = useApi<{ b2b: { val_paise: string }[]; needs_verification?: boolean }>('/gst/gstr1', { from: monthStart, to: istToday() });
   const noIrn = useApi<{ doc_no?: string; age_days?: number }[]>('/dispatch/einvoice/without-irn');
   const [cancel, setCancel] = useState(false);
   const [reason, setReason] = useState({ code: '', remark: '' });
@@ -139,7 +141,7 @@ export function EinvoiceView({ id }: { id: string }) {
         <KpiCard label="E-invoices today" value={k.todays.length} tone="g" note={k.todays.length ? `${k.todaysIrn} of ${k.todays.length} have an IRN` : 'None yet today'} />
         <KpiCard label="Pending IRN" value={noIrn.data?.length ?? 0} tone={noIrn.data?.length ? 'r' : 'g'} note={noIrn.data?.length ? 'Escalates before the reporting window closes' : 'Oldest unreported: none'} />
         <KpiCard label="Needs a fix" value={k.rejected.length} tone={k.rejected.length ? 'r' : 'g'} note={k.rejected[0] ? `${k.rejected[0].doc_no} · rejected` : 'No rejections'} />
-        <KpiCard label="GSTR-1 this month" value={formatMoney(k.month, { compact: true })} tone="b" note="Auto-filled from IRNs" />
+        <KpiCard label="GSTR-1 this month" value={formatMoney((gstr1.data?.b2b ?? []).reduce((s, r) => s + BigInt(r.val_paise), 0n), { compact: true })} tone="b" note={`${gstr1.data?.b2b.length ?? 0} B2B invoices · auto-filled from IRNs`} />
       </Row>
       <Row style={{ flex: 1 }}>
         <Card flex={3}>

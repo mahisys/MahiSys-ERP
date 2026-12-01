@@ -125,7 +125,13 @@ export class ReportService {
     const limit = Math.min(spec.limit ?? 1000, 10000);
     const q = Prisma.sql`SELECT ${Prisma.join(selects)} FROM ${Prisma.raw(ds.from)} WHERE ${Prisma.join(where, ' AND ')}${groupSql}${orderSql} LIMIT ${limit}`;
     const rows: any[] = await this.prisma.$queryRaw(q);
-    const clean = rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'object' && v !== null && 'toFixed' in (v as any) ? Number(v) : typeof v === 'bigint' ? v.toString() : v])));
+    // Money columns travel as integer strings (exact); quantities as numbers.
+    const clean = rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => {
+      const isMoney = ds.columns[k]?.type === 'money';
+      if (v === null || v === undefined) return [k, v];
+      if (isMoney) return [k, (typeof v === 'object' && 'toFixed' in (v as any) ? (v as any).toFixed(0) : String(v))];
+      return [k, typeof v === 'object' && 'toFixed' in (v as any) ? Number(v) : typeof v === 'bigint' ? v.toString() : v];
+    })));
     const totals: Record<string, string | number> = {};
     for (const c of spec.columns) {
       const t = col(c).type;

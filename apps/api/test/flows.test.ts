@@ -36,6 +36,15 @@ describe('end-to-end flows on seed data', () => {
 
     const po = ok(await c.as('purchase').post('/purchase/orders', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, lines: [{ item_id: s.items['EN8-110'], qty: 1000, rate_paise: '7100', due_date: '2026-12-08', indent_line_id: indent.lines[0].id }] }));
     expect(po.status).toBe('pending_approval');
+    // Two-level approval: after level 1, a level-2 task must be open (event order matters).
+    await c.drain();
+    const l1 = await c.prisma.task.findFirst({ where: { entity_id: po.id, type: 'approval', status: 'open' } });
+    if (l1) {
+      ok(await c.as(roleOf(l1.owner_user_id!)).post(`/tasks/${l1.id}/approve`));
+      await c.drain();
+      const req = await c.prisma.approval_request.findFirstOrThrow({ where: { entity_id: po.id } });
+      if (req.status === 'pending') expect(await c.prisma.task.count({ where: { entity_id: po.id, type: 'approval', status: 'open' } })).toBe(1);
+    }
     await approveAll(po.id);
     const sent = await c.prisma.purchase_order.findUniqueOrThrow({ where: { id: po.id } });
     expect(sent.status).toBe('sent');

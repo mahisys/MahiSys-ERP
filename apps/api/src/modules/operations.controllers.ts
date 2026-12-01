@@ -137,7 +137,11 @@ export class StoresController {
        GROUP BY i.code, i.name, i.uom, w.code, w.kind, l.id, l.lot_no, l.heat_no, l.qc_status
       HAVING SUM(s.qty_in) - SUM(s.qty_out) <> 0
        ORDER BY i.code, l.lot_no LIMIT ${size} OFFSET ${off}`;
-    return { data: rows.map((r) => ({ ...r, qty: Number(r.qty), age_days: Number(r.age_days), value_paise: BigInt(r.value_paise) })), page: Number(page) || 1, pageSize: size };
+    const cnt: any[] = await this.prisma.$queryRaw`
+      SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM stock_ledger_entry s JOIN item i ON i.id = s.item_id LEFT JOIN lot l ON l.id = s.lot_id
+       WHERE s.company_id = ${a.companyId}::uuid AND (${like}::text IS NULL OR i.code ILIKE ${like} OR l.lot_no ILIKE ${like} OR l.heat_no ILIKE ${like})
+       GROUP BY s.item_id, s.warehouse_id, l.id HAVING SUM(s.qty_in) - SUM(s.qty_out) <> 0) x`;
+    return { data: rows.map((r) => ({ ...r, qty: Number(r.qty), age_days: Number(r.age_days), value_paise: BigInt(r.value_paise) })), total: cnt[0]?.n ?? 0, page: Number(page) || 1, pageSize: size };
   }
 
   @Get('stock/:itemId/lots') @Permission('stock', 'view')
@@ -600,8 +604,10 @@ export class ProductionController {
   async live(@Query('plant_id') plantId?: string) {
     const a = actor();
     const machines = await this.prisma.machine.findMany({ where: { company_id: a.companyId, ...(plantId ? { plant_id: plantId } : {}) }, orderBy: { code: 'asc' } });
-    const running = await this.prisma.job_card.findMany({ where: { company_id: a.companyId, status: { in: ['running', 'paused', 'ready'] }, machine_id: { in: machines.map((m) => m.id) } }, include: { work_order: { select: { doc_no: true, qty: true } } } });
-    return machines.map((m) => ({ ...m, jobs: running.filter((j) => j.machine_id === m.id) }));
+    const running = await this.prisma.job_card.findMany({ where: { company_id: a.companyId, status: { in: ['running', 'paused', 'ready'] }, machine_id: { in: machines.map((m) => m.id) } }, include: { work_order: { select: { doc_no: true, qty: true, item_id: true } } } });
+    const items = await this.prisma.item.findMany({ where: { id: { in: running.map((j) => j.work_order.item_id) } }, select: { id: true, code: true, name: true } });
+    const withItem = running.map((j) => ({ ...j, item_code: items.find((i) => i.id === j.work_order.item_id)?.code, item_name: items.find((i) => i.id === j.work_order.item_id)?.name }));
+    return machines.map((m) => ({ ...m, jobs: withItem.filter((j) => j.machine_id === m.id) }));
   }
 }
 
