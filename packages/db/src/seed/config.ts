@@ -142,6 +142,7 @@ export const SERIES: Array<[string, string, string, number, boolean, string, boo
   ['quotation', 'QT', '-', 4, false, 'never', false, 1500],
   ['sales_order', 'SO', '-', 4, false, 'never', false, 2283],
   ['indent', 'IND', '-', 4, false, 'never', false, 900],
+  ['rfq', 'RFQ', '-', 4, false, 'never', false, 0],
   ['purchase_order', 'PO', '-', 4, false, 'never', false, 3319],
   ['gate_entry', 'GE', '-', 5, false, 'never', false, 0],
   ['grn', 'GRN', '-', 4, false, 'never', false, 4400],
@@ -239,6 +240,7 @@ export const SLA: SlaSeed[] = [
   { task_type: 'complaint_containment', due: 24 * H, calendar: 'clock', reminders: [4 * H], esc: [[0, 'owner']] },
   { task_type: 'capa_action', due: 0, calendar: 'clock', reminders: [2 * D], repeat: 1 * D, esc: [[0, 'quality_head'], [2 * D, 'owner']] },
   { task_type: 'capa_effectiveness', due: 0, calendar: 'clock', esc: [[0, 'owner']] },
+  { task_type: 'rfq_deadline', due: 0, calendar: 'clock', esc: [[0, 'purchase_head']] },
   { task_type: 'cycle_count', due: 8 * H, esc: [[0, 'stores_head']] },
 ];
 
@@ -261,6 +263,7 @@ export const RULES: Array<[string, string, string, any[], Act[]]> = [
     task('po_delivery', 'Delivery due: {{payload.doc_no}} ({{payload.vendor_name}})', 'purchase', ['purchase_order.received'], { due_at_path: 'payload.due_date' }),
     party('payload.vendor_whatsapp', 'New PO {{payload.doc_no}} — please acknowledge with your committed date'),
   ]],
+  ['rfq-sent', 'RFQ sent → follow up before the quote deadline', 'rfq.sent', [], [task('rfq_deadline', 'Collect quotes for {{payload.doc_no}} ({{payload.vendors}} vendors) by {{payload.deadline}}', 'purchase', ['rfq.awarded'], { due_at_path: 'payload.deadline', due_offset_minutes: -1440 })]],
   ['vehicle-gate', 'Vehicle at gate → unload in 2 h', 'gate_entry.vehicle_arrived', [], [task('unload_vehicle', 'Unload vehicle {{payload.vehicle_no}} ({{payload.doc_no}})', 'storekeeper', ['grn.saved'], { notify_roles: ['quality_inspector'] })]],
   ['incoming-inspection', 'GRN saved, inspection pending', 'grn_line.inspection_pending', [], [task('incoming_inspection', 'Inspect lot {{payload.lot_no}} {{payload.item_code}} ({{payload.qty}})', 'quality_inspector', ['inspection.saved'], { notify_roles: ['planner'], actions: ['accept', 'reject', 'hold', 'reassign'] })]],
   ['incoming-rejection', 'Material rejected → disposition in 24 h', 'inspection.rejected', [{ field: 'payload.stage', op: 'eq', value: 'incoming' }], [

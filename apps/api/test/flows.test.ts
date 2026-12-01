@@ -108,6 +108,30 @@ describe('end-to-end flows on seed data', () => {
     ids.studPo = po.id;
   });
 
+  it('C. RFQ to three vendors → quotes (incl. vendor portal) → comparison with reasoned recommendation → award to PO', async () => {
+    const s = c.seed;
+    const rfq = ok(await c.as('purchase').post('/purchase/rfqs', { deadline: '2026-12-05', vendor_ids: [s.vendors.HALVORA, s.vendors.QUORRA, s.vendors.MIVON], lines: [{ item_id: s.items['CAST-IC'], qty: 500 }] }));
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: rfq.id, type: 'rfq_deadline', status: 'open' } })).toBe(1);
+    ok(await c.as('purchase').post(`/purchase/rfqs/${rfq.id}/quotes`, { vendor_id: s.vendors.QUORRA, item_id: s.items['CAST-IC'], rate_paise: '41000', lead_time_days: 21, freight_paise: '500000' }));
+    expect((await c.as('purchase').post(`/purchase/rfqs/${rfq.id}/quotes`, { vendor_id: s.vendors.ZENTIQ, item_id: s.items['CAST-IC'], rate_paise: '1', lead_time_days: 1 })).status).toBe(422);
+    // Mivon quotes through the vendor portal
+    const { AuthService } = await import('../src/modules/platform/auth.service');
+    await c.prisma.user.create({ data: { company_id: s.companyId, name: 'Mivon sales', email: 'sales@mivon.example', password_hash: await AuthService.hash('vendor123'), realm: 'vendor', party_id: s.vendors.MIVON } });
+    const st = (await import('supertest')).default(c.app.getHttpServer());
+    const tok = (await st.post('/auth/login').send({ login: 'sales@mivon.example', password: 'vendor123' })).body.token;
+    expect((await st.get('/portal/rfqs').set('Authorization', `Bearer ${tok}`)).body).toHaveLength(1);
+    expect((await st.post(`/portal/rfqs/${rfq.id}/quote`).set('Authorization', `Bearer ${tok}`).send({ item_id: s.items['CAST-IC'], rate_paise: '42500', lead_time_days: 14 })).status).toBe(201);
+    const cmp = ok(await c.as('purchase').get(`/purchase/rfqs/${rfq.id}/comparison`));
+    expect(cmp[0].quotes).toHaveLength(2);
+    expect(cmp[0].missing).toEqual(['Halvora Steels']);
+    expect(cmp[0].reason).toMatch(/^Recommend /);
+    const po = ok(await c.as('purchase').post(`/purchase/rfqs/${rfq.id}/award`, { vendor_id: cmp[0].recommended_vendor_id, plant_id: s.plantId }));
+    expect(po.source_type).toBe('rfq');
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: rfq.id, type: 'rfq_deadline', status: 'open' } })).toBe(0);
+  });
+
   it('A + B + F. enquiry to cash with plan to produce and job work', async () => {
     const s = c.seed;
     // Cost sheet from BOM + routing + last purchase rates

@@ -31,6 +31,7 @@ import { fail } from '../common/errors';
 import { ImportKind, ImportService, TEMPLATES } from './imports/import.service';
 import { NotesService } from './finance/notes.service';
 import { CapaService } from './quality/capa.service';
+import { RfqService } from './purchase/rfq.service';
 
 const docList = (model: string, sortable: string[], search: string[], extra?: (a: any) => any) =>
   async function (this: { prisma: PrismaService }, q: unknown, res: any) {
@@ -153,7 +154,36 @@ export class StoresController {
 // ───────────── Purchase ─────────────
 @Controller('purchase')
 export class PurchaseController {
-  constructor(readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly clock: Clock) {}
+  constructor(readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly clock: Clock, private readonly rfq: RfqService) {}
+
+  @Post('rfqs') @Permission('purchase_order', 'create')
+  createRfq(@Body() body: unknown) {
+    const b = parse(z.object({ indent_id: uuid.optional(), deadline: dateStr, vendor_ids: z.array(uuid).min(1), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive() })).min(1) }), body);
+    return this.prisma.tx((tx) => this.rfq.create(tx, actor().companyId, b));
+  }
+
+  @Get('rfqs') @Permission('purchase_order', 'view')
+  rfqs(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('rfq', ['doc_no', 'doc_date', 'status', 'created_at', 'deadline'], ['doc_no']).call(this, q, res);
+  }
+
+  @Post('rfqs/:id/quotes') @Permission('purchase_order', 'create')
+  quote(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ vendor_id: uuid, item_id: uuid, rate_paise: paise, lead_time_days: z.coerce.number().int().min(0), freight_paise: paise.optional() }), body);
+    return this.prisma.tx((tx) => this.rfq.quote(tx, id, b));
+  }
+
+  @Get('rfqs/:id/comparison') @Permission('purchase_order', 'view')
+  comparison(@Param('id') id: string) {
+    return this.rfq.comparison(id);
+  }
+
+  @Post('rfqs/:id/award') @Permission('purchase_order', 'create')
+  award(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ vendor_id: uuid, plant_id: uuid }), body);
+    assertPlantScope(actor(), b.plant_id);
+    return this.prisma.tx((tx) => this.rfq.award(tx, id, b.vendor_id, b.plant_id));
+  }
 
   @Post('indents') @Permission('indent', 'create')
   indent(@Body() body: unknown) {
@@ -872,7 +902,7 @@ export class WebhookController {
 @Controller('portal')
 @Realm('customer', 'vendor')
 export class PortalController {
-  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService) {}
+  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly rfqSvc: RfqService) {}
 
   @Get('orders')
   async orders() {
@@ -886,6 +916,21 @@ export class PortalController {
     const a = actor();
     if (a.realm === 'customer') return this.prisma.invoice.findMany({ where: { company_id: a.companyId, customer_id: a.partyId! }, orderBy: { doc_date: 'desc' } });
     return this.prisma.vendor_bill.findMany({ where: { company_id: a.companyId, vendor_id: a.partyId! }, orderBy: { doc_date: 'desc' } });
+  }
+
+  @Get('rfqs')
+  async rfqs() {
+    const a = actor();
+    if (a.realm !== 'vendor') fail('forbidden', 'Only vendors see RFQs');
+    return this.prisma.rfq.findMany({ where: { company_id: a.companyId, vendor_ids: { has: a.partyId! }, status: 'open' }, orderBy: { deadline: 'asc' } });
+  }
+
+  @Post('rfqs/:id/quote')
+  async quote(@Param('id') id: string, @Body() body: unknown) {
+    const a = actor();
+    if (a.realm !== 'vendor') fail('forbidden', 'Only vendors quote');
+    const b = parse(z.object({ item_id: uuid, rate_paise: paise, lead_time_days: z.coerce.number().int().min(0), freight_paise: paise.optional() }), body);
+    return this.prisma.tx((tx) => this.rfqSvc.quote(tx, id, { ...b, vendor_id: a.partyId! }));
   }
 
   @Post('orders/:id/acknowledge')

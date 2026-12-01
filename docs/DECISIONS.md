@@ -68,6 +68,7 @@ API:
 14. **"PO delivery due" and "job-work material due back"** tasks are due at 17:00 IST on the document's due date.
 15. **A partial job-work receipt** keeps the outside operation open. The next operation becomes ready only when the challan is fully explained.
 16. **Credit check at order acceptance** blocks when outstanding invoices + open order value + the new order exceed the limit, or when any invoice is overdue. Approval goes Accounts Head → Owner.
+19. **RFQ recommendation score:** 50 % landed cost (cheapest = 100), 20 % lead time (fastest = 100), 15 % on-time %, 15 % quality % (100 − PPM ÷ 10,000). The weights are constants for now and should become settings.
 18. **Files are stored on local disk** (`FILES_DIR`) until an S3/MinIO adapter is configured.
 17. **A quotation is held for Owner approval** when the margin implied by the quoted rate over the cost sheet's unit cost is below the customer's margin floor, or the company default if the customer has none.
 
