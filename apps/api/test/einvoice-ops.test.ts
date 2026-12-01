@@ -98,6 +98,19 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(BigInt(g3.outward_taxable.taxable_paise)).toBeGreaterThan(0n);
   });
 
+  it('sales return: credit note with goods to QC hold gets an IRN (CRN), adjusts the invoice and keeps the ledger in step', async () => {
+    const inv = await c.prisma.invoice.findFirstOrThrow({ where: { doc_no: 'INV/26-27/01128' }, include: { lines: true } });
+    const r = ok(await c.as('accountant').post('/finance/credit-notes', { invoice_id: inv.id, doc_date: today, reason: 'Damaged in transit', return_to: 'qc_hold', lines: [{ invoice_line_id: inv.lines[0].id, qty: 2 }] }));
+    expect(r.credit_note.doc_type).toBe('CRN');
+    expect(r.credit_note.doc_no).toBe('CRN/26-27/00001');
+    expect(r.einvoice.status).toBe('generated');
+    const after = await c.prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } });
+    expect(after.received_paise).toBe(BigInt(r.credit_note.total_paise));
+    expect((await c.as('accountant').post('/finance/credit-notes', { invoice_id: inv.id, doc_date: today, reason: 'again', return_to: 'qc_hold', lines: [{ invoice_line_id: inv.lines[0].id, qty: 9 }] })).status).toBe(422);
+    const invs = ok(await c.as('accounts_head').get('/accounts/invariants'));
+    expect(invs.inventory.ok && invs.receivable.ok).toBe(true);
+  });
+
   it('dispatch quantity cannot exceed QC-released finished stock', async () => {
     const r = await c.as('dispatch_clerk').post('/dispatch/invoices', { sales_order_id: soId, doc_date: today, lines: [{ sales_order_line_id: soLineId, qty: 50 }] });
     expect(r.status).toBe(422);

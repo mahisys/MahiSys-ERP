@@ -244,6 +244,17 @@ describe('end-to-end flows on seed data', () => {
     expect(ask.answer).toContain('SO-2284');
   });
 
+  it('purchase return: debit note against the booked bill takes stock out and reduces payable', async () => {
+    const s = c.seed;
+    const bill = await c.prisma.vendor_bill.findFirstOrThrow({ where: { vendor_id: s.vendors.HALVORA, status: 'paid', kind: 'purchase' }, include: { lines: true } });
+    // Bill is already paid, so the debit note stays open as a credit with the vendor.
+    const dn = ok(await c.as('accountant').post('/finance/debit-notes', { bill_id: bill.id, doc_date: today, reason: 'Short length bars returned', from_warehouse_id: s.warehouses.STORES, lines: [{ bill_line_id: bill.lines[0].id, qty: 20, lot_id: en8Lot }] }));
+    expect(dn.kind).toBe('debit_note');
+    expect(BigInt(dn.total_paise)).toBe(20n * 7100n * 118n / 100n);
+    expect(dn.paid_paise).toBe('0');
+    expect((await c.as('accountant').post('/finance/debit-notes', { bill_id: bill.id, doc_date: today, reason: 'too many', lines: [{ bill_line_id: bill.lines[0].id, qty: 5000 }] })).status).toBe(422);
+  });
+
   it('accounting invariants hold, trial balance and balance sheet balance', async () => {
     const tb = ok(await c.as('accounts_head').get(`/accounts/trial-balance?from=2026-04-01&to=${today}`));
     expect(tb.balanced).toBe(true);

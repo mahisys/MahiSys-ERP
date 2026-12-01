@@ -54,7 +54,7 @@ export class FinanceService {
 
   async payablesAgeing(companyId: string) {
     const today = istDate(this.clock.now());
-    const bills = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId, status: { in: ['booked', 'partially_paid', 'on_hold'] } } });
+    const bills = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId, kind: { not: 'debit_note' }, status: { in: ['booked', 'partially_paid', 'on_hold'] } } });
     const vendors = await this.prisma.vendor.findMany({ where: { company_id: companyId } });
     return bills.map((b) => {
       const v = vendors.find((x) => x.id === b.vendor_id);
@@ -66,7 +66,7 @@ export class FinanceService {
   /** Daily job: MSME payment alerts and customer payment reminders become events → tasks. */
   async dailyDues(tx: Tx, companyId: string) {
     const today = istDate(this.clock.now());
-    const bills = await tx.vendor_bill.findMany({ where: { company_id: companyId, status: { in: ['booked', 'partially_paid'] } } });
+    const bills = await tx.vendor_bill.findMany({ where: { company_id: companyId, kind: { not: 'debit_note' }, status: { in: ['booked', 'partially_paid'] } } });
     let n = 0;
     for (const b of bills) {
       const v = await tx.vendor.findUniqueOrThrow({ where: { id: b.vendor_id } });

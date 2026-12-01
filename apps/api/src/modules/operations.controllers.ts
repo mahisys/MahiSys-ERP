@@ -28,6 +28,7 @@ import { ApprovalService } from './platform/approval.service';
 import { AuthService } from './platform/auth.service';
 import { fail } from '../common/errors';
 import { ImportKind, ImportService, TEMPLATES } from './imports/import.service';
+import { NotesService } from './finance/notes.service';
 
 const docList = (model: string, sortable: string[], search: string[], extra?: (a: any) => any) =>
   async function (this: { prisma: PrismaService }, q: unknown, res: any) {
@@ -635,7 +636,21 @@ export class DispatchController {
 // ───────────── Finance ─────────────
 @Controller('finance')
 export class FinanceController {
-  constructor(readonly prisma: PrismaService, private readonly finance: FinanceService) {}
+  constructor(readonly prisma: PrismaService, private readonly finance: FinanceService, private readonly notes: NotesService) {}
+
+  /** Sales return / credit note (with IRN when e-invoicing applies). */
+  @Post('credit-notes') @Permission('credit_note', 'create')
+  creditNote(@Body() body: unknown) {
+    const b = parse(z.object({ invoice_id: uuid, doc_date: dateStr, reason: z.string().min(3), return_to: z.enum(['qc_hold', 'rejected', 'none']), lines: z.array(z.object({ invoice_line_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise.optional() })).min(1) }), body);
+    return this.notes.creditNote(actor().companyId, b);
+  }
+
+  /** Purchase return / debit note against a booked bill. */
+  @Post('debit-notes') @Permission('vendor_bill', 'create')
+  debitNote(@Body() body: unknown) {
+    const b = parse(z.object({ bill_id: uuid, doc_date: dateStr, reason: z.string().min(3), from_warehouse_id: uuid.optional(), lines: z.array(z.object({ bill_line_id: uuid, qty: z.coerce.number().positive(), lot_id: uuid.optional(), rate_paise: paise.optional(), return_goods: z.boolean().optional() })).min(1) }), body);
+    return this.prisma.tx((tx) => this.notes.createDebitNote(tx, actor().companyId, b));
+  }
 
   @Post('receipts') @Permission('payment', 'create')
   receipt(@Body() body: unknown) {

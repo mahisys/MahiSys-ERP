@@ -305,7 +305,7 @@ export class PurchaseService implements OnModuleInit {
 
   /** Payment proposal by due date, MSME first (SPEC §8.12). */
   async proposal(companyId: string, upTo: Date) {
-    const bills = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId, status: { in: ['booked', 'partially_paid'] }, due_date: { lte: upTo } }, orderBy: { due_date: 'asc' } });
+    const bills = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId, kind: { not: 'debit_note' }, status: { in: ['booked', 'partially_paid'] }, due_date: { lte: upTo } }, orderBy: { due_date: 'asc' } });
     const vendors = await this.prisma.vendor.findMany({ where: { id: { in: bills.map((b) => b.vendor_id) } } });
     return bills
       .map((b) => { const v = vendors.find((x) => x.id === b.vendor_id)!; return { bill_id: b.id, doc_no: b.doc_no, vendor: v.name, msme: v.msme_category, due_date: b.due_date, open_paise: b.total_paise - b.tds_paise - b.paid_paise }; })
