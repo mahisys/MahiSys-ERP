@@ -18,6 +18,15 @@ services:
       MINIO_ROOT_PASSWORD: minio12345
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
+  api:
+    profiles: ["app"]
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://mahisys:mahisys@postgres:5432/mahisys_erp
+      REDIS_URL: redis://redis:6379
+    ports: ["4000:4000"]
+    depends_on: [postgres, redis]
 volumes:
   pgdata:
   miniodata:
