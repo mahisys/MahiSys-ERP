@@ -192,6 +192,11 @@ export class PurchaseController {
     return this.prisma.tx((tx) => this.purchase.bookBill(tx, actor().companyId, b));
   }
 
+  @Post('bills/:id/release') @Permission('vendor_bill', 'approve')
+  release(@Param('id') id: string, @Body() body: any) {
+    return this.prisma.tx((tx) => this.purchase.releaseBill(tx, id, body?.note));
+  }
+
   @Get('bills') @Permission('vendor_bill', 'view')
   bills(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
     return docList('vendor_bill', [...DOC_SORT, 'vendor_id', 'due_date', 'match_status'], ['doc_no', 'vendor_invoice_no']).call(this, q, res);

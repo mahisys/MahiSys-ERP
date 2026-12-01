@@ -73,7 +73,7 @@ export async function teardown(ctx: Ctx) {
 
 /** Assert a 2xx and return body, with a readable failure. */
 export function ok(res: request.Response): any {
-  if (res.status >= 300) throw new Error(`${res.status} ${res.req?.method} ${(res.req as any)?.path}: ${JSON.stringify(res.body)}`);
+  if (res.status >= 300) throw new Error(`${res.status} ${(res as any).req?.method} ${(res as any).req?.path}: ${JSON.stringify(res.body)}`);
   return res.body;
 }
 

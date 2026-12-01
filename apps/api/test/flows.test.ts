@@ -1,0 +1,291 @@
+/**
+ * End-to-end flows A, B, C and F (SPEC §11) on seed data, as API scenario tests.
+ * After the flows the accounting invariants of §9.2 must hold and the trial balance must balance.
+ */
+import { Ctx, ok, setup, teardown, today } from './helpers';
+
+const num = (x: any) => Number(x);
+
+describe('end-to-end flows on seed data', () => {
+  let c: Ctx;
+  const roleOf = (userId: string) => Object.entries(c.seed.users).find(([, id]) => id === userId)![0];
+
+  /** Approve every pending approval on an entity through the approver's own task (one tap). */
+  async function approveAll(entityId: string) {
+    for (let i = 0; i < 5; i++) {
+      await c.drain();
+      const t = await c.prisma.task.findFirst({ where: { entity_id: entityId, type: 'approval', status: { in: ['open', 'acknowledged'] } } });
+      if (!t) return;
+      ok(await c.as(roleOf(t.owner_user_id!)).post(`/tasks/${t.id}/approve`, { note: 'ok' }));
+    }
+    await c.drain();
+  }
+
+  beforeAll(async () => { c = await setup(); });
+  afterAll(async () => teardown(c));
+
+  let en8Lot: string;
+  const ids: Record<string, string> = {};
+
+  it('C. procure to pay: indent → approval → PO → gate → GRN (QC hold) → inspection → NCR → bill → payment', async () => {
+    const s = c.seed;
+    const indent = ok(await c.as('planner').post('/purchase/indents', { plant_id: s.plantId, doc_date: today, required_by: '2026-12-08', lines: [{ item_id: s.items['EN8-110'], qty: 1000 }] }));
+    expect(indent.status).toBe('pending_approval');
+    await approveAll(indent.id);
+    expect((await c.prisma.indent.findUniqueOrThrow({ where: { id: indent.id } })).status).toBe('approved');
+
+    const po = ok(await c.as('purchase').post('/purchase/orders', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, lines: [{ item_id: s.items['EN8-110'], qty: 1000, rate_paise: '7100', due_date: '2026-12-08', indent_line_id: indent.lines[0].id }] }));
+    expect(po.status).toBe('pending_approval');
+    await approveAll(po.id);
+    const sent = await c.prisma.purchase_order.findUniqueOrThrow({ where: { id: po.id } });
+    expect(sent.status).toBe('sent');
+    expect(await c.prisma.task.count({ where: { entity_id: po.id, type: 'po_acknowledgement', status: 'open' } })).toBe(1);
+    expect(c.whatsapp.sent.some((m) => m.to === '9100000001')).toBe(true); // vendor got the PO on WhatsApp
+    ok(await c.as('purchase').post(`/purchase/orders/${po.id}/acknowledge`, { committed_date: '2026-12-07' }));
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: po.id, type: 'po_acknowledgement', status: 'open' } })).toBe(0);
+
+    const gate = ok(await c.as('security_gate').post('/stores/gate-entries', { plant_id: s.plantId, doc_date: today, direction: 'in', vehicle_no: 'MH12AB1234', party_type: 'vendor', party_id: s.vendors.HALVORA, against_type: 'purchase_order', against_id: po.id, party_doc_no: 'HS/1182' }));
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: gate.id, type: 'unload_vehicle', status: 'open' } })).toBe(1);
+    // Excess beyond 5% tolerance refused
+    expect((await c.as('storekeeper').post('/stores/grns', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, gate_entry_id: gate.id, lines: [{ po_line_id: po.lines[0].id, item_id: s.items['EN8-110'], received_qty: 1100 }] })).status).toBe(422);
+    const grn = ok(await c.as('storekeeper').post('/stores/grns', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, gate_entry_id: gate.id, vendor_invoice_no: 'HS/1182', lines: [{ po_line_id: po.lines[0].id, item_id: s.items['EN8-110'], received_qty: 1000, heat_no: 'H-24-7781' }] }));
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: gate.id, type: 'unload_vehicle', status: 'open' } })).toBe(0);
+    const line = grn.lines[0];
+    en8Lot = line.lot_id;
+    ids.grnLine = line.id;
+    const insp = await c.prisma.task.findFirstOrThrow({ where: { entity_id: line.id, type: 'incoming_inspection' } });
+    expect(insp.owner_user_id).toBe(s.users.quality_inspector); // rostered on shift A
+
+    // Stock on QC hold cannot be issued: try a transfer out of QC hold
+    const qcWh = s.warehouses['QC-HOLD'];
+    expect((await c.as('stores_head').post('/stores/transfers', { from_warehouse_id: qcWh, to_warehouse_id: s.warehouses.STORES, item_id: s.items['EN8-110'], lot_id: en8Lot, qty: 10, doc_date: today })).status).toBe(422);
+
+    // Instrument past calibration cannot be used
+    const ht = await c.prisma.instrument.findFirstOrThrow({ where: { code: 'HT-01' } });
+    const chars = await c.prisma.inspection_plan_char.findMany({ where: { plan: { item_id: s.items['EN8-110'] } }, orderBy: { parameter: 'asc' } });
+    expect((await c.as('quality_inspector').post('/quality/inspections', { ref_type: 'grn_line', ref_id: line.id, doc_date: today, accepted_qty: 1000, rejected_qty: 0, readings: [{ char_id: chars[1].id, parameter: 'Hardness', value: 225, instrument_id: ht.id }] })).status).toBe(422);
+    // Out-of-tolerance reading cannot be accepted without rejection
+    expect((await c.as('quality_inspector').post('/quality/inspections', { ref_type: 'grn_line', ref_id: line.id, doc_date: today, accepted_qty: 1000, rejected_qty: 0, readings: [{ char_id: chars[0].id, parameter: 'Diameter', value: 108 }] })).status).toBe(422);
+
+    const vendorBefore = await c.prisma.vendor.findUniqueOrThrow({ where: { id: s.vendors.HALVORA } });
+    const r = ok(await c.as('quality_inspector').post('/quality/inspections', { ref_type: 'grn_line', ref_id: line.id, doc_date: today, accepted_qty: 950, rejected_qty: 50, defect: 'Surface cracks', readings: [{ char_id: chars[0].id, parameter: 'Diameter', value: 110.4 }] }));
+    await c.drain();
+    expect(r.ncr.doc_no).toBe('NCR-0193');
+    expect((await c.prisma.task.findUniqueOrThrow({ where: { id: insp.id } })).status).toBe('done');
+    const vendorAfter = await c.prisma.vendor.findUniqueOrThrow({ where: { id: s.vendors.HALVORA } });
+    expect(num(vendorAfter.quality_ppm)).toBeGreaterThan(num(vendorBefore.quality_ppm ?? 0));
+    const disp = await c.prisma.task.findFirstOrThrow({ where: { entity_id: r.ncr.id, type: 'rejection_disposition' } });
+    expect(disp.owner_role).toBe('purchase');
+    ok(await c.as('purchase').post(`/quality/ncrs/${r.ncr.id}/disposition`, { disposition: 'return_to_vendor' }));
+    await c.drain();
+    expect((await c.prisma.task.findUniqueOrThrow({ where: { id: disp.id } })).status).toBe('done');
+
+    // Bill: 950 accepted at PO rate → matched; GRNI cleared at GRN value
+    const bill = ok(await c.as('accountant').post('/purchase/bills', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, vendor_invoice_no: 'HS/1182', vendor_invoice_date: today, doc_date: today, lines: [{ grn_line_id: line.id, qty: 950, rate_paise: '7100' }] }));
+    expect(bill.match_status).toBe('matched');
+    expect(BigInt(bill.cgst_paise)).toBe(BigInt(bill.sgst_paise)); // intra-state
+    // Over-billing is a mismatch and held
+    const bad = ok(await c.as('accountant').post('/purchase/bills', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, vendor_invoice_no: 'HS/1183', vendor_invoice_date: today, doc_date: today, lines: [{ grn_line_id: line.id, qty: 1200, rate_paise: '7100' }] }));
+    expect(bad.match_status).toBe('mismatch');
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: bad.id, type: 'bill_mismatch' } })).toBe(1);
+    expect((await c.as('accountant').post('/purchase/payments', { vendor_id: s.vendors.HALVORA, bank_ledger_id: s.accounts.bank, doc_date: today, allocations: [{ bill_id: bad.id, amount_paise: '100' }] })).status).toBe(422);
+    ok(await c.as('accountant').post('/purchase/payments', { vendor_id: s.vendors.HALVORA, bank_ledger_id: s.accounts.bank, doc_date: today, allocations: [{ bill_id: bill.id, amount_paise: bill.total_paise }] }));
+    ids.badBill = bad.id;
+  });
+
+  it('C. rate-contract item goes indent → PO with no human step', async () => {
+    const s = c.seed;
+    const indent = ok(await c.as('planner').post('/purchase/indents', { plant_id: s.plantId, doc_date: today, lines: [{ item_id: s.items['STUD-M16'], qty: 400 }, { item_id: s.items['BOX-80'], qty: 100 }] }));
+    expect(indent.status).toBe('ordered');
+    const po = await c.prisma.purchase_order.findFirstOrThrow({ where: { source_id: indent.id }, include: { lines: true } });
+    expect(po.status).toBe('sent');
+    expect(po.vendor_id).toBe(s.vendors.ZENTIQ);
+    expect(po.lines[0].rate_paise).toBe(1750n);
+    ids.studPo = po.id;
+  });
+
+  it('A + B + F. enquiry to cash with plan to produce and job work', async () => {
+    const s = c.seed;
+    // Cost sheet from BOM + routing + last purchase rates
+    const cs = ok(await c.as('sales').post('/sales/cost-sheets', { item_id: s.items['FA-80'], customer_id: s.customers.NORVEX, quantity: 100 }));
+    expect(BigInt(cs.unit_price_paise)).toBeGreaterThan(0n);
+    const quote = ok(await c.as('sales').post('/sales/quotations', { plant_id: s.plantId, customer_id: s.customers.NORVEX, doc_date: today, payment_terms: '45 days', lines: [{ item_id: s.items['FA-80'], qty: 100, rate_paise: '160000', delivery_date: '2026-12-20', cost_sheet_id: cs.id }] }));
+    ok(await c.as('sales').post(`/sales/quotations/${quote.id}/send`));
+    // PO differing from quote is caught line by line
+    const wrong = ok(await c.as('sales').post('/sales/customer-pos', { customer_id: s.customers.NORVEX, quotation_id: quote.id, po_no: 'NVX/PO/88', po_date: today, payment_terms: '45 days', lines: [{ item_id: s.items['FA-80'], qty: 100, rate_paise: '155000', gst_percent: 18, delivery_date: '2026-12-20' }] }));
+    expect(wrong.status).toBe('mismatch');
+    expect(wrong.comparison[0].field).toBe('rate');
+    expect((await c.as('sales').post(`/sales/customer-pos/${wrong.id}/order`, { plant_id: s.plantId })).status).toBe(422);
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: wrong.id, type: 'po_mismatch' } })).toBe(1);
+    // Matching PO converts to an order without retyping
+    const cpo = ok(await c.as('sales').post('/sales/customer-pos', { customer_id: s.customers.NORVEX, quotation_id: quote.id, po_no: 'NVX/PO/89', po_date: today, payment_terms: '45 days', lines: [{ item_id: s.items['FA-80'], qty: 100, rate_paise: '160000', gst_percent: 18, delivery_date: '2026-12-20' }] }));
+    expect(cpo.status).toBe('matched');
+    const so = ok(await c.as('sales').post(`/sales/customer-pos/${cpo.id}/order`, { plant_id: s.plantId }));
+    expect(so.doc_no).toBe('SO-2284');
+    expect(so.status).toBe('accepted');
+    expect(so.lines[0].rate_paise).toBe('160000');
+    await c.drain(); // MRP runs on sales_order.accepted
+    const run = await c.prisma.mrp_run.findFirstOrThrow({ where: { trigger: 'order_accepted' }, orderBy: { started_at: 'desc' } });
+    expect(run.status).toBe('completed');
+    const woFa = await c.prisma.work_order.findFirstOrThrow({ where: { item_id: s.items['FA-80'], sales_order_id: so.id } });
+    const woFb = await c.prisma.work_order.findFirstOrThrow({ where: { item_id: s.items['FB-80'] } });
+    expect(num(woFa.qty)).toBe(100);
+    expect(num(woFb.qty)).toBe(100);
+    expect(woFb.doc_no).toMatch(/^WO-104\d$/);
+
+    // Receive the remaining bought-outs (gasket without a PO; studs and boxes against the rate-contract PO)
+    const studPo = await c.prisma.purchase_order.findUniqueOrThrow({ where: { id: ids.studPo }, include: { lines: true } });
+    ok(await c.as('storekeeper').post('/stores/grns', { plant_id: s.plantId, vendor_id: s.vendors.ZENTIQ, doc_date: today, lines: studPo.lines.map((l) => ({ po_line_id: l.id, item_id: l.item_id, received_qty: num(l.qty) })) }));
+    ok(await c.as('storekeeper').post('/stores/grns', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, lines: [{ item_id: s.items['GSK-80'], received_qty: 100, rate_paise: '9500' }] }));
+
+    // B. release FB-80 → job cards with QR + issue task to stores
+    ok(await c.as('planner').post(`/production/work-orders/${woFb.id}/release`));
+    await c.drain();
+    const issueTask = await c.prisma.task.findFirstOrThrow({ where: { entity_id: woFb.id, type: 'issue_material' } });
+    // Issue EN8 by FIFO lot suggestion (no lot given)
+    ok(await c.as('storekeeper').post('/stores/issues', { work_order_id: woFb.id, doc_date: today, lines: [{ item_id: s.items['EN8-110'], qty: 651 }] }));
+    await c.drain();
+    expect((await c.prisma.task.findUniqueOrThrow({ where: { id: issueTask.id } })).status).toBe('done');
+
+    const cards = await c.prisma.job_card.findMany({ where: { work_order_id: woFb.id }, orderBy: { seq: 'asc' } });
+    expect(cards.map((j) => j.seq)).toEqual([10, 20, 30, 40, 50]);
+    // Operator: scan → start → complete with quantities (three taps after scan)
+    const byQr = ok(await c.as('operator').get(`/production/job-cards/qr/${cards[0].qr_token}`));
+    expect(byQr.drawing.revision).toBe('B'); // released drawing
+    const t0 = new Date('2026-12-01T05:30:00Z');
+    const entry = (jc: string, good: number, reject = 0, mins = 60, id?: string) => ({ job_card_id: jc, machine_id: undefined, start_at: t0.toISOString(), end_at: new Date(t0.getTime() + mins * 60000).toISOString(), good_qty: good, reject_qty: reject, reject_reason: reject ? 'Dimension undersize' : undefined, client_entry_id: id });
+    ok(await c.as('operator').post(`/production/job-cards/${cards[0].id}/start`, { machine_id: s.machines['BS-1'] }));
+    ok(await c.as('operator').post('/production/entries', { ...entry(cards[0].id, 100, 0, 200, 'tab1-001'), machine_id: s.machines['BS-1'] }));
+    // Offline replay of the same entry: no duplicate
+    const dup = ok(await c.as('operator').post('/production/sync', { entries: [{ ...entry(cards[0].id, 100, 0, 200, 'tab1-001'), machine_id: s.machines['BS-1'] }] }));
+    expect(dup.results[0].r.duplicate).toBe(true);
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: cards[1].id, type: 'start_job', status: 'open' } })).toBe(1);
+    ok(await c.as('operator').post(`/production/job-cards/${cards[1].id}/start`, { machine_id: s.machines['CNC-1'] }));
+    // Cannot produce more than came from the previous op
+    expect((await c.as('operator').post('/production/entries', entry(cards[1].id, 101))).status).toBe(422);
+    ok(await c.as('operator').post('/production/entries', { ...entry(cards[1].id, 98, 2, 645), machine_id: s.machines['CNC-1'] }));
+    ok(await c.as('operator').post(`/production/job-cards/${cards[2].id}/start`, { machine_id: s.machines['VMC-3'] }));
+    ok(await c.as('operator').post('/production/entries', { ...entry(cards[2].id, 98, 0, 420), machine_id: s.machines['VMC-3'] }));
+    await c.drain();
+    // F. outside op reached → challan drafted automatically → send → vendor reminders → receipt
+    const ch = await c.prisma.jobwork_challan.findFirstOrThrow({ where: { job_card_id: cards[3].id }, include: { lines: true } });
+    expect(ch.doc_no).toBe('JC-0611');
+    expect(num(ch.lines[0].qty_sent)).toBe(98);
+    ok(await c.as('purchase').post(`/jobwork/challans/${ch.id}/send`));
+    await c.drain();
+    const atV = ok(await c.as('purchase').get('/jobwork/at-vendor'));
+    expect(atV[0].qty_at_vendor).toBe(98);
+    expect(BigInt(atV[0].value_paise)).toBeGreaterThan(0n);
+    expect(await c.prisma.task.count({ where: { entity_id: ch.id, type: { in: ['jobwork_return', 'jobwork_statutory'] }, status: 'open' } })).toBe(2);
+    expect((await c.as('purchase_head').post(`/jobwork/challans/${ch.id}/close`)).status).toBe(422); // unexplained qty
+    ok(await c.as('storekeeper').post('/jobwork/receipts', { challan_line_id: ch.lines[0].id, doc_date: today, qty_received: 98 }));
+    await c.drain();
+    ok(await c.as('purchase_head').post(`/jobwork/challans/${ch.id}/close`));
+    ok(await c.as('accountant').post('/jobwork/bills', { challan_id: ch.id, vendor_invoice_no: 'BP/221', doc_date: today, qty: 98 }));
+    // Op 50 final inspection op (in-house) → FG into QC hold → final inspection
+    ok(await c.as('operator').post(`/production/job-cards/${cards[4].id}/start`, { machine_id: s.machines['QC-1'] }));
+    ok(await c.as('operator').post('/production/entries', { ...entry(cards[4].id, 98, 0, 120), machine_id: s.machines['QC-1'] }));
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: woFb.id, type: 'final_inspection', status: 'open' } })).toBe(1);
+    ok(await c.as('quality_inspector').post('/quality/inspections', { ref_type: 'work_order', ref_id: woFb.id, doc_date: today, accepted_qty: 98, rejected_qty: 0 }));
+    await c.drain();
+
+    // FA-80 assembly
+    ok(await c.as('planner').post(`/production/work-orders/${woFa.id}/release`));
+    ok(await c.as('storekeeper').post('/stores/issues', { work_order_id: woFa.id, warehouse_id: s.warehouses.FG, doc_date: today, lines: [{ item_id: s.items['FB-80'], qty: 98 }] }));
+    ok(await c.as('storekeeper').post('/stores/issues', { work_order_id: woFa.id, doc_date: today, lines: [{ item_id: s.items['STUD-M16'], qty: 392 }, { item_id: s.items['GSK-80'], qty: 98 }, { item_id: s.items['BOX-80'], qty: 98 }] }));
+    const faCards = await c.prisma.job_card.findMany({ where: { work_order_id: woFa.id } });
+    ok(await c.as('operator').post(`/production/job-cards/${faCards[0].id}/start`, { machine_id: s.machines['QC-1'] }));
+    // Only 98 sets of FB-80 were issued; complete the op with 98 good
+    ok(await c.as('operator').post('/production/entries', { ...entry(faCards[0].id, 98, 0, 300), machine_id: s.machines['QC-1'], complete: true }));
+    await c.drain();
+    // Dispatch is blocked until final inspection releases the FG lot
+    const soLine = (await c.prisma.sales_order_line.findFirstOrThrow({ where: { sales_order_id: so.id } })).id;
+    expect((await c.as('dispatch_clerk').post('/dispatch/invoices', { sales_order_id: so.id, doc_date: today, lines: [{ sales_order_line_id: soLine, qty: 98 }] })).status).toBe(422);
+    ok(await c.as('quality_inspector').post('/quality/inspections', { ref_type: 'work_order', ref_id: woFa.id, doc_date: today, accepted_qty: 98, rejected_qty: 0 }));
+    await c.drain();
+    const dispTask = await c.prisma.task.findFirstOrThrow({ where: { entity_id: so.id, type: 'dispatch_goods', status: 'open' } });
+    expect(dispTask.owner_role).toBe('dispatch_clerk');
+
+    // One action: invoice + IRN + e-way bill
+    const res = ok(await c.as('dispatch_clerk').post('/dispatch/invoices', { sales_order_id: so.id, doc_date: today, lines: [{ sales_order_line_id: soLine, qty: 98 }], transport: { distance_km: 150, vehicle_no: 'MH14XY9087', transporter_name: 'Sahyadri Roadlines' } }));
+    expect(res.invoice.doc_no).toBe('INV/26-27/01127');
+    expect(res.einvoice.status).toBe('generated');
+    expect(res.invoice.einvoice_status).toBe('generated');
+    expect(res.steps.map((x: any) => x.step)).toEqual(expect.arrayContaining(['prevalidate', 'irn_generated', 'eway_bill_generated']));
+    await c.drain();
+    expect((await c.prisma.task.findUniqueOrThrow({ where: { id: dispTask.id } })).status).toBe('done');
+    expect(c.whatsapp.sent.some((m) => m.to === '9200000001')).toBe(true); // customer notified
+    ok(await c.as('dispatch_clerk').get(`/dispatch/invoices/${res.invoice.id}/print`));
+    ids.invoice = res.invoice.id;
+
+    // Traceability: heat number forward to the customer
+    const trace = ok(await c.as('quality_head').get('/stores/trace/heat/H-24-7781'));
+    expect(trace.shipments[0].customer).toBe('Norvex Pumps');
+    const tc = ok(await c.as('quality_head').get(`/quality/test-certificate/${(await c.prisma.work_order.findUniqueOrThrow({ where: { id: woFa.id } })).fg_lot_id}`));
+    expect(tc.heat_numbers).toContain('H-24-7781');
+
+    // Cash: receipt, then close both work orders with variance
+    const inv = await c.prisma.invoice.findUniqueOrThrow({ where: { id: res.invoice.id } });
+    ok(await c.as('accountant').post('/finance/receipts', { customer_id: s.customers.NORVEX, bank_ledger_id: s.accounts.bank, doc_date: today, reference: 'NEFT 4471', allocations: [{ invoice_id: inv.id, amount_paise: inv.total_paise.toString() }] }));
+    for (const wo of [woFb.id, woFa.id]) ok(await c.as('plant_head').post(`/production/work-orders/${wo}/close`));
+    const jc = ok(await c.as('owner').get(`/finance/job-cost/${woFb.id}`));
+    expect(BigInt(jc.actual_paise)).toBeGreaterThan(0n);
+    await c.drain();
+    const timeline = ok(await c.as('sales').get(`/sales/orders/${so.id}`));
+    expect(timeline.events.length).toBeGreaterThan(3);
+    const ask = ok(await c.as('owner').post('/dashboard/ask', { q: 'Where is SO-2284?' }));
+    expect(ask.answer).toContain('SO-2284');
+  });
+
+  it('accounting invariants hold, trial balance and balance sheet balance', async () => {
+    const tb = ok(await c.as('accounts_head').get(`/accounts/trial-balance?from=2026-04-01&to=${today}`));
+    expect(tb.balanced).toBe(true);
+    const bs = ok(await c.as('accounts_head').get(`/accounts/balance-sheet?as_of=${today}`));
+    expect(bs.balanced).toBe(true);
+    const inv = ok(await c.as('accounts_head').get('/accounts/invariants'));
+    expect(inv.inventory).toEqual(expect.objectContaining({ ok: true }));
+    expect(inv.receivable).toEqual(expect.objectContaining({ ok: true }));
+    expect(inv.payable).toEqual(expect.objectContaining({ ok: true }));
+    expect(inv.ok).toBe(true);
+    const pl = ok(await c.as('accounts_head').get(`/accounts/profit-loss?from=2026-12-01&to=${today}`));
+    expect(BigInt(pl.current.grossProfit_paise)).not.toBe(0n);
+    // Stock never negative; cache equals ledger
+    const neg = await c.prisma.$queryRaw<any[]>`SELECT item_id, warehouse_id FROM stock_ledger_entry GROUP BY item_id, warehouse_id HAVING SUM(qty_in) - SUM(qty_out) < 0`;
+    expect(neg).toHaveLength(0);
+  });
+
+  it('a locked period rejects posting; posted vouchers are immutable', async () => {
+    const period = await c.prisma.accounting_period.findFirstOrThrow({ where: { start_date: new Date('2026-11-01T00:00:00Z') } });
+    ok(await c.as('accounts_head').post(`/accounts/periods/${period.id}/lock`));
+    const r = await c.as('accountant').post('/accounts/vouchers', { voucher_type: 'journal', doc_date: '2026-11-15', lines: [{ account_id: c.seed.accounts['5202'], debit_paise: '100' }, { account_id: c.seed.accounts.bank, credit_paise: '100' }] });
+    expect(r.status).toBe(422);
+    const unbalanced = await c.as('accountant').post('/accounts/vouchers', { voucher_type: 'journal', doc_date: today, lines: [{ account_id: c.seed.accounts['5202'], debit_paise: '100' }, { account_id: c.seed.accounts.bank, credit_paise: '90' }] });
+    expect(unbalanced.status).toBe(422);
+    const v = await c.prisma.voucher_line.findFirstOrThrow({});
+    await expect(c.prisma.voucher_line.update({ where: { id: v.id }, data: { debit_paise: 1n } })).rejects.toThrow();
+    // Direct unbalanced insert is refused by the deferred DB trigger
+    await expect(
+      c.prisma.voucher.create({ data: { company_id: c.seed.companyId, doc_no: 'X-1', doc_date: new Date('2026-12-01T00:00:00Z'), voucher_type: 'journal', lines: { create: [{ company_id: c.seed.companyId, doc_date: new Date('2026-12-01T00:00:00Z'), account_id: c.seed.accounts.bank, debit_paise: 5n }, { company_id: c.seed.companyId, doc_date: new Date('2026-12-01T00:00:00Z'), account_id: c.seed.accounts['5202'], credit_paise: 4n }] } } }),
+    ).rejects.toThrow(/not balanced/);
+  });
+
+  it('order over the credit limit cannot be accepted without approval', async () => {
+    const s = c.seed;
+    const cpo = ok(await c.as('sales').post('/sales/customer-pos', { customer_id: s.customers.TARKON, po_no: 'TT/77', po_date: today, lines: [{ item_id: s.items['GB-01'], qty: 1000, rate_paise: '45000', gst_percent: 18, delivery_date: '2027-01-15' }] }));
+    const so = ok(await c.as('sales').post(`/sales/customer-pos/${cpo.id}/order`, { plant_id: s.plantId }));
+    expect(so.status).toBe('credit_hold');
+    await c.drain();
+    const t = await c.prisma.task.findFirstOrThrow({ where: { entity_id: so.id, type: 'approval', status: 'open' } });
+    expect(t.owner_role).toBe('accounts_head');
+    expect((await c.as('sales').post(`/tasks/${t.id}/approve`)).status).toBe(422); // not the approver
+    await approveAll(so.id);
+    expect((await c.prisma.sales_order.findUniqueOrThrow({ where: { id: so.id } })).status).toBe('accepted');
+  });
+});

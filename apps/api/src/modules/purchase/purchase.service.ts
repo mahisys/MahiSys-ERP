@@ -238,20 +238,45 @@ export class PurchaseService implements OnModuleInit {
       },
       include: { lines: true },
     });
-    const rateDiffTo = (await this.settings.find<string>(companyId, 'purchase.rate_difference_to', docDate, tx)) ?? 'purchase_price_variance';
-    await this.posting.post(tx, {
-      companyId, plantId: b.plant_id, docDate, partyType: 'vendor', narration: `Bill ${b.vendor_invoice_no} from ${vendor.name}`,
-      event: { type: 'vendor_bill_booked', sourceType: 'vendor_bill', sourceId: bill.id, vendorId: vendor.id, grniPaise: grni, gst: { cgst, sgst, igst }, rateDifferencePaise: taxable - grni, rateDifferenceTo: rateDiffTo as any },
-    });
-    if (tds > 0n) {
-      await this.posting.post(tx, { companyId, plantId: b.plant_id, docDate, partyType: 'vendor', event: { type: 'tds_on_vendor', sourceType: 'vendor_bill', sourceId: bill.id, vendorId: vendor.id, tdsPaise: tds } });
-    }
+    // A held (mismatched) bill does not post until a person releases it.
+    if (match.overall === 'matched') await this.postBill(tx, bill.id, grni);
     await this.audit.record(tx, 'vendor_bill', bill.id, 'create', undefined, bill);
     await this.bus.emit(tx, {
       type: match.overall === 'matched' ? 'vendor_bill.booked' : 'vendor_bill.mismatch', companyId, plantId: b.plant_id, entityType: 'vendor_bill', entityId: bill.id,
       payload: { doc_no: docNo, vendor_name: vendor.name, total_paise: total.toString(), due_date: due, msme: !!vendor.msme_category, issues: match.lines.filter((l) => l.status !== 'matched').map((l) => l.status) },
     });
     return bill;
+  }
+
+  /** Posts a booked bill: Dr GRNI + GST input (+ price variance) / Cr vendor; then TDS. */
+  async postBill(tx: Tx, billId: string, grniPaise?: bigint) {
+    const bill = await tx.vendor_bill.findUniqueOrThrow({ where: { id: billId }, include: { lines: true } });
+    const vendor = await tx.vendor.findUniqueOrThrow({ where: { id: bill.vendor_id } });
+    let grni = grniPaise;
+    if (grni === undefined) {
+      const gls = await tx.grn_line.findMany({ where: { id: { in: bill.lines.map((l) => l.grn_line_id!).filter(Boolean) } } });
+      grni = bill.lines.reduce((s, l) => s + mulQtyRate(num(l.qty), gls.find((g) => g.id === l.grn_line_id)?.rate_paise ?? l.rate_paise), 0n);
+    }
+    const rateDiffTo = (await this.settings.find<string>(bill.company_id, 'purchase.rate_difference_to', bill.doc_date, tx)) ?? 'purchase_price_variance';
+    await this.posting.post(tx, {
+      companyId: bill.company_id, plantId: bill.plant_id, docDate: bill.doc_date, partyType: 'vendor', narration: `Bill ${bill.vendor_invoice_no} from ${vendor.name}`,
+      event: { type: 'vendor_bill_booked', sourceType: 'vendor_bill', sourceId: bill.id, vendorId: vendor.id, grniPaise: grni, gst: { cgst: bill.cgst_paise, sgst: bill.sgst_paise, igst: bill.igst_paise }, rateDifferencePaise: bill.taxable_paise - grni, rateDifferenceTo: rateDiffTo as any },
+    });
+    if (bill.tds_paise > 0n) {
+      await this.posting.post(tx, { companyId: bill.company_id, plantId: bill.plant_id, docDate: bill.doc_date, partyType: 'vendor', event: { type: 'tds_on_vendor', sourceType: 'vendor_bill', sourceId: bill.id, vendorId: vendor.id, tdsPaise: bill.tds_paise } });
+    }
+  }
+
+  /** Release a held bill after the mismatch is resolved (approver decision). */
+  async releaseBill(tx: Tx, billId: string, note: string) {
+    const bill = await tx.vendor_bill.findUniqueOrThrow({ where: { id: billId } });
+    if (bill.status !== 'on_hold') fail('bill_state', `Bill ${bill.doc_no} is not on hold`);
+    if (!note?.trim()) fail('note_required', 'Record why the mismatch is accepted', 'note');
+    await this.postBill(tx, bill.id);
+    const r = await tx.vendor_bill.update({ where: { id: bill.id }, data: { status: 'booked', match_status: 'matched' } });
+    await this.audit.record(tx, 'vendor_bill', bill.id, 'release', bill, { ...r, note });
+    await this.bus.emit(tx, { type: 'vendor_bill.released', companyId: bill.company_id, plantId: bill.plant_id, entityType: 'vendor_bill', entityId: bill.id, payload: { doc_no: bill.doc_no, note } });
+    return r;
   }
 
   /** Vendor payment with allocation against bills (MSME first in proposals). */

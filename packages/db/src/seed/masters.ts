@@ -119,7 +119,7 @@ export async function seedMasters(prisma: PrismaClient, opts: { password?: strin
   }
 
   for (const [doc_type, prefix, separator, padding, include_fy, reset_rule, gap_free, start] of SERIES) {
-    await prisma.number_series.create({ data: { company_id: c, doc_type, prefix, separator, padding, include_fy, reset_rule, gap_free, current_value: start } });
+    await prisma.number_series.create({ data: { company_id: c, doc_type, prefix, separator, padding, include_fy, reset_rule, gap_free, current_value: start, current_fy: reset_rule === 'fiscal_year' ? `${fyYear}-${String((fyYear + 1) % 100).padStart(2, '0')}` : null } });
   }
   for (const [key, value, nv, note] of SETTINGS) {
     await prisma.setting.create({ data: { company_id: c, key, value: value as any, effective_from: D('2020-04-01'), needs_verification: nv, note } });

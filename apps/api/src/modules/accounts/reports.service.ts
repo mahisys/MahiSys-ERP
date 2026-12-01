@@ -154,7 +154,7 @@ export class ReportsService {
     const openReceivable = inv.reduce((s, i) => s + (i.doc_type === 'CRN' ? -1n : 1n) * (i.total_paise - i.received_paise), 0n);
     const recLedger = await this.keyBalance(companyId, ['customer_receivable']);
 
-    const bills = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId } });
+    const bills = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId, status: { not: 'on_hold' } } });
     const openPayable = bills.reduce((s, b) => s + (b.total_paise - b.tds_paise - b.paid_paise), 0n);
     const payLedger = -(await this.keyBalance(companyId, ['vendor_payable']));
 

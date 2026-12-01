@@ -212,7 +212,7 @@ export class StockService {
         INSERT INTO stock_balance_cache (item_id, warehouse_id, lot_id, company_id, qty, value_paise, updated_at)
         SELECT item_id, warehouse_id, COALESCE(lot_id, ${ZERO_UUID}::uuid), company_id, SUM(qty_in) - SUM(qty_out), SUM(value_in_paise) - SUM(value_out_paise), now()
           FROM stock_ledger_entry WHERE company_id = ${companyId}::uuid
-         GROUP BY item_id, warehouse_id, COALESCE(lot_id, ${ZERO_UUID}::uuid), company_id`,
+         GROUP BY 1, 2, 3, 4`,
     ]);
   }
 
