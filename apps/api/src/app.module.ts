@@ -1,0 +1,81 @@
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { randomUUID } from 'crypto';
+import { MockGspAdapter, MockMessagingAdapter } from '@mahisys/integrations';
+import { PrismaService } from './common/prisma.service';
+import { Clock } from './common/clock';
+import { als } from './common/context';
+import { AllExceptionsFilter } from './common/errors';
+import { AuditService } from './modules/platform/audit.service';
+import { SettingsService } from './modules/platform/settings.service';
+import { NumberSeriesService } from './modules/platform/number-series.service';
+import { EventBus } from './modules/platform/events.service';
+import { CalendarService } from './modules/platform/calendar.service';
+import { RosterService } from './modules/platform/roster.service';
+import { MESSAGING_ADAPTERS, NotificationService } from './modules/platform/notification.service';
+import { TaskEngine } from './modules/platform/task-engine.service';
+import { AuthService } from './modules/platform/auth.service';
+import { PermissionGuard } from './modules/platform/guards';
+import { ApprovalService } from './modules/platform/approval.service';
+import { CustomisationService } from './modules/platform/customisation.service';
+import { AdminController, AuthController, TasksController, WorkflowController } from './modules/platform/platform.controller';
+import { MastersController } from './modules/masters/masters.controller';
+import { EngineeringService } from './modules/engineering/engineering.service';
+import { EngineeringController } from './modules/engineering/engineering.controller';
+import { StockService } from './modules/stores/stock.service';
+import { StoresService } from './modules/stores/stores.service';
+import { PostingService } from './modules/accounts/posting.service';
+import { ReportsService } from './modules/accounts/reports.service';
+import { AccountsController } from './modules/accounts/accounts.controller';
+import { PurchaseService } from './modules/purchase/purchase.service';
+import { QualityService } from './modules/quality/quality.service';
+import { SalesService } from './modules/sales/sales.service';
+import { PlanningService } from './modules/planning/planning.service';
+import { ProductionService } from './modules/production/production.service';
+import { JobworkService } from './modules/jobwork/jobwork.service';
+import { MaintenanceService } from './modules/maintenance/maintenance.service';
+import { DispatchService } from './modules/dispatch/dispatch.service';
+import { EinvoiceService, GSP_ADAPTER } from './modules/dispatch/einvoice.service';
+import { FinanceService } from './modules/finance/finance.service';
+import { DashboardService } from './modules/dashboard/dashboard.service';
+import {
+  ComplianceController, DashboardController, DispatchController, FinanceController, JobworkController, MaintenanceController,
+  PlanningController, PortalController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
+} from './modules/operations.controllers';
+import { HealthController } from './health.controller';
+
+/**
+ * Modular monolith (SPEC §3.3). One Nest module keeps DI simple; module boundaries are kept
+ * by folder, by services and by domain events (modules never touch each other's tables
+ * except through exported services).
+ */
+@Module({
+  controllers: [
+    HealthController, AuthController, TasksController, WorkflowController, AdminController, MastersController, EngineeringController, AccountsController,
+    StoresController, PurchaseController, QualityController, SalesController, PlanningController, ProductionController, JobworkController,
+    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController,
+  ],
+  providers: [
+    PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
+    TaskEngine, AuthService, ApprovalService, CustomisationService, EngineeringService, StockService, StoresService, PostingService, ReportsService,
+    PurchaseService, QualityService, SalesService, PlanningService, ProductionService, JobworkService, MaintenanceService, DispatchService,
+    EinvoiceService, FinanceService, DashboardService,
+    // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
+    { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
+    { provide: MESSAGING_ADAPTERS, useValue: { whatsapp: new MockMessagingAdapter('whatsapp'), email: new MockMessagingAdapter('email'), sms: new MockMessagingAdapter('sms'), push: new MockMessagingAdapter('push') } },
+    { provide: APP_GUARD, useClass: PermissionGuard },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+  ],
+})
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    // Request context: request id, IP and device for the audit trail.
+    consumer
+      .apply((req: any, res: any, next: () => void) => {
+        const requestId = (req.headers['x-request-id'] as string) || randomUUID();
+        res.setHeader('x-request-id', requestId);
+        als.run({ requestId, ip: req.ip, device: req.headers['user-agent'] }, next);
+      })
+      .forRoutes('*');
+  }
+}

@@ -1,0 +1,763 @@
+/**
+ * HTTP controllers for the business modules. Each endpoint declares its permission
+ * (enforced server-side by PermissionGuard) and delegates to the module service.
+ */
+import { Body, Controller, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { PrismaService } from '../common/prisma.service';
+import { actor, assertPlantScope, can } from '../common/context';
+import { z, parse, uuid, dateStr, paise, listQuery } from '../common/zod';
+import { d, istDate } from '../common/util';
+import { Clock } from '../common/clock';
+import { Permission, Public, Realm } from './platform/guards';
+import { listArgs, paged } from './platform/list';
+import { StoresService } from './stores/stores.service';
+import { StockService } from './stores/stock.service';
+import { PurchaseService } from './purchase/purchase.service';
+import { QualityService } from './quality/quality.service';
+import { SalesService } from './sales/sales.service';
+import { PlanningService } from './planning/planning.service';
+import { ProductionService } from './production/production.service';
+import { JobworkService } from './jobwork/jobwork.service';
+import { MaintenanceService } from './maintenance/maintenance.service';
+import { DispatchService } from './dispatch/dispatch.service';
+import { EinvoiceService } from './dispatch/einvoice.service';
+import { FinanceService } from './finance/finance.service';
+import { DashboardService } from './dashboard/dashboard.service';
+import { TaskEngine } from './platform/task-engine.service';
+import { ApprovalService } from './platform/approval.service';
+import { AuthService } from './platform/auth.service';
+import { fail } from '../common/errors';
+
+const docList = (model: string, sortable: string[], search: string[], extra?: (a: any) => any) =>
+  async function (this: { prisma: PrismaService }, q: unknown, res: any) {
+    const a = actor();
+    const lq = parse(listQuery, q);
+    const args = listArgs(lq, sortable, search);
+    const where = { ...args.where, company_id: a.companyId, ...(extra ? extra(a) : {}) };
+    const m = (this.prisma as any)[model];
+    return paged(lq, () => m.count({ where }), () => m.findMany({ ...args, where }), res);
+  };
+
+const DOC_SORT = ['doc_no', 'doc_date', 'status', 'created_at', 'plant_id'];
+
+// ───────────── Stores ─────────────
+@Controller('stores')
+export class StoresController {
+  constructor(readonly prisma: PrismaService, private readonly stores: StoresService, private readonly stock: StockService) {}
+
+  @Post('gate-entries') @Permission('gate_entry', 'create')
+  gate(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, doc_date: dateStr, direction: z.enum(['in', 'out']), vehicle_no: z.string().min(4), driver_name: z.string().optional(), party_type: z.string().optional(), party_id: uuid.optional(), against_type: z.string().optional(), against_id: uuid.optional(), party_doc_no: z.string().optional(), weight_kg: z.coerce.number().optional() }), body);
+    assertPlantScope(actor(), b.plant_id);
+    return this.prisma.tx((tx) => this.stores.gateIn(tx, actor().companyId, b));
+  }
+
+  @Get('gate-entries') @Permission('gate_entry', 'view')
+  gates(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('gate_entry', [...DOC_SORT, 'vehicle_no'], ['doc_no', 'vehicle_no']).call(this, q, res);
+  }
+
+  @Post('grns') @Permission('grn', 'create')
+  grn(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, vendor_id: uuid, doc_date: dateStr, gate_entry_id: uuid.optional(), vendor_invoice_no: z.string().optional(), lines: z.array(z.object({ po_line_id: uuid.optional(), item_id: uuid, received_qty: z.coerce.number().positive(), rate_paise: paise.optional(), heat_no: z.string().optional(), expiry_date: dateStr.optional() })).min(1) }), body);
+    assertPlantScope(actor(), b.plant_id);
+    return this.prisma.tx((tx) => this.stores.saveGrn(tx, actor().companyId, b));
+  }
+
+  @Get('grns') @Permission('grn', 'view')
+  grns(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('grn', [...DOC_SORT, 'vendor_id'], ['doc_no', 'vendor_invoice_no']).call(this, q, res);
+  }
+
+  @Get('grns/:id') @Permission('grn', 'view')
+  grnGet(@Param('id') id: string) {
+    return this.prisma.grn.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+  }
+
+  @Post('issues') @Permission('material_issue', 'create')
+  issue(@Body() body: unknown) {
+    const b = parse(z.object({ work_order_id: uuid, warehouse_id: uuid.optional(), doc_date: dateStr, lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), lot_id: uuid.optional() })).min(1) }), body);
+    return this.prisma.tx((tx) => this.stores.issueToWorkOrder(tx, actor().companyId, b));
+  }
+
+  @Post('transfers') @Permission('stock_transfer', 'create')
+  transfer(@Body() body: unknown) {
+    const b = parse(z.object({ from_warehouse_id: uuid, to_warehouse_id: uuid, item_id: uuid, lot_id: uuid.optional(), qty: z.coerce.number().positive(), doc_date: dateStr }), body);
+    return this.prisma.tx((tx) => this.stores.transfer(tx, actor().companyId, b));
+  }
+
+  @Post('cycle-counts') @Permission('cycle_count', 'create')
+  count(@Body() body: unknown) {
+    const b = parse(z.object({ warehouse_id: uuid, doc_date: dateStr, item_ids: z.array(uuid).min(1) }), body);
+    return this.prisma.tx((tx) => this.stores.scheduleCount(tx, actor().companyId, b));
+  }
+
+  @Post('cycle-counts/:id/count') @Permission('cycle_count', 'edit')
+  record(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ counts: z.array(z.object({ line_id: uuid, counted_qty: z.coerce.number().min(0) })) }), body);
+    return this.prisma.tx((tx) => this.stores.recordCount(tx, id, b.counts));
+  }
+
+  @Post('cycle-counts/:id/approve') @Permission('cycle_count', 'approve')
+  approveCount(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.stores.approveCount(tx, id));
+  }
+
+  @Get('stock') @Permission('stock', 'view')
+  statement(@Query('as_of') asOf?: string) {
+    return this.stock.statement(actor().companyId, asOf ? d(asOf) : undefined);
+  }
+
+  @Get('stock/:itemId/lots') @Permission('stock', 'view')
+  lots(@Param('itemId') itemId: string, @Query('warehouse_id') wh: string) {
+    return this.stock.availableLots(this.prisma, itemId, wh);
+  }
+
+  @Get('ledger/:itemId') @Permission('stock', 'view')
+  ledger(@Param('itemId') itemId: string) {
+    return this.prisma.stock_ledger_entry.findMany({ where: { item_id: itemId, company_id: actor().companyId }, orderBy: { id: 'asc' }, take: 1000 });
+  }
+
+  @Get('reorder') @Permission('stock', 'view')
+  reorder() {
+    return this.stores.belowReorder(actor().companyId);
+  }
+
+  /** Traceability (SPEC §7): heat number forward to finished lots and customers. */
+  @Get('trace/heat/:heat') @Permission('stock', 'view')
+  async traceHeat(@Param('heat') heat: string) {
+    const a = actor();
+    const start = await this.prisma.lot.findMany({ where: { company_id: a.companyId, heat_no: heat } });
+    const seen = new Map<string, any>();
+    let frontier = start.map((l) => l.id);
+    for (let i = 0; i < 10 && frontier.length; i++) {
+      const next = await this.prisma.lot.findMany({ where: { parent_lot_ids: { hasSome: frontier } } });
+      next.forEach((l) => seen.set(l.id, l));
+      frontier = next.map((l) => l.id);
+    }
+    const lots = [...seen.values()];
+    const invLines = await this.prisma.invoice_line.findMany({ where: { lot_id: { in: lots.map((l) => l.id) } }, include: { invoice: true } });
+    const custs = await this.prisma.customer.findMany({ where: { id: { in: invLines.map((l) => l.invoice.customer_id) } } });
+    return { heat, raw_lots: start, finished_lots: lots, shipments: invLines.map((l) => ({ invoice: l.invoice.doc_no, customer: custs.find((c) => c.id === l.invoice.customer_id)?.name, qty: l.qty })) };
+  }
+}
+
+// ───────────── Purchase ─────────────
+@Controller('purchase')
+export class PurchaseController {
+  constructor(readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly clock: Clock) {}
+
+  @Post('indents') @Permission('indent', 'create')
+  indent(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, doc_date: dateStr, required_by: dateStr.optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), uom: z.string().optional() })).min(1) }), body);
+    assertPlantScope(actor(), b.plant_id);
+    return this.prisma.tx((tx) => this.purchase.createIndent(tx, actor().companyId, b));
+  }
+
+  @Get('indents') @Permission('indent', 'view')
+  indents(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('indent', [...DOC_SORT, 'origin', 'value_paise'], ['doc_no']).call(this, q, res);
+  }
+
+  @Post('orders') @Permission('purchase_order', 'create')
+  po(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, vendor_id: uuid, doc_date: dateStr, payment_terms: z.string().optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise, due_date: dateStr, indent_line_id: uuid.optional(), gst_percent: z.coerce.number().optional() })).min(1) }), body);
+    assertPlantScope(actor(), b.plant_id);
+    return this.prisma.tx((tx) => this.purchase.createPo(tx, actor().companyId, b));
+  }
+
+  @Get('orders') @Permission('purchase_order', 'view')
+  pos(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('purchase_order', [...DOC_SORT, 'vendor_id', 'total_paise'], ['doc_no']).call(this, q, res);
+  }
+
+  @Get('orders/:id') @Permission('purchase_order', 'view')
+  poGet(@Param('id') id: string) {
+    return this.prisma.purchase_order.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+  }
+
+  @Post('orders/:id/send') @Permission('purchase_order', 'edit')
+  send(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.purchase.send(tx, id));
+  }
+
+  @Post('orders/:id/acknowledge') @Permission('purchase_order', 'edit')
+  ack(@Param('id') id: string, @Body() body: any) {
+    return this.prisma.tx((tx) => this.purchase.acknowledge(tx, id, body?.committed_date));
+  }
+
+  @Post('bills') @Permission('vendor_bill', 'create')
+  bill(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, vendor_id: uuid, vendor_invoice_no: z.string(), vendor_invoice_date: dateStr, acceptance_date: dateStr.optional(), doc_date: dateStr, lines: z.array(z.object({ grn_line_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise })).min(1) }), body);
+    return this.prisma.tx((tx) => this.purchase.bookBill(tx, actor().companyId, b));
+  }
+
+  @Get('bills') @Permission('vendor_bill', 'view')
+  bills(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('vendor_bill', [...DOC_SORT, 'vendor_id', 'due_date', 'match_status'], ['doc_no', 'vendor_invoice_no']).call(this, q, res);
+  }
+
+  @Post('payments') @Permission('payment', 'create')
+  pay(@Body() body: unknown) {
+    const b = parse(z.object({ vendor_id: uuid, bank_ledger_id: uuid, doc_date: dateStr, reference: z.string().optional(), allocations: z.array(z.object({ bill_id: uuid, amount_paise: paise })).min(1) }), body);
+    return this.prisma.tx((tx) => this.purchase.pay(tx, actor().companyId, b));
+  }
+
+  @Get('payment-proposal') @Permission('payment', 'view')
+  proposal(@Query('up_to') upTo?: string) {
+    return this.purchase.proposal(actor().companyId, upTo ? d(upTo) : new Date(this.clock.now().getTime() + 15 * 86400000));
+  }
+}
+
+// ───────────── Quality ─────────────
+@Controller('quality')
+export class QualityController {
+  constructor(readonly prisma: PrismaService, private readonly quality: QualityService) {}
+
+  @Get('queue') @Permission('inspection', 'view')
+  async queue() {
+    const a = actor();
+    const grn = await this.prisma.grn_line.findMany({ where: { qc_status: 'hold', grn: { company_id: a.companyId } }, include: { grn: true } });
+    const wos = await this.prisma.work_order.findMany({ where: { company_id: a.companyId, fg_lot_id: { not: null }, status: { in: ['in_progress', 'released'] } } });
+    return { incoming: grn, final: wos };
+  }
+
+  @Post('inspections') @Permission('inspection', 'create')
+  inspect(@Body() body: unknown) {
+    const b = parse(z.object({ ref_type: z.enum(['grn_line', 'work_order']), ref_id: uuid, doc_date: dateStr, accepted_qty: z.coerce.number().min(0), rejected_qty: z.coerce.number().min(0), defect: z.string().optional(), readings: z.array(z.object({ char_id: uuid.optional(), parameter: z.string(), value: z.coerce.number().optional(), ok: z.boolean().optional(), instrument_id: uuid.optional() })).optional() }), body);
+    return this.prisma.tx((tx) => this.quality.inspect(tx, actor().companyId, b));
+  }
+
+  @Get('ncrs') @Permission('ncr', 'view')
+  ncrs(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('ncr', [...DOC_SORT, 'disposition', 'vendor_id'], ['doc_no', 'defect']).call(this, q, res);
+  }
+
+  @Post('ncrs/:id/disposition') @Permission('ncr', 'approve')
+  disposition(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ disposition: z.enum(['rework', 'scrap', 'return_to_vendor', 'use_as_is']) }), body);
+    return this.prisma.tx((tx) => this.quality.disposition(tx, id, b.disposition));
+  }
+
+  @Get('test-certificate/:lotId') @Permission('inspection', 'view')
+  tc(@Param('lotId') lotId: string) {
+    return this.quality.testCertificate(lotId);
+  }
+}
+
+// ───────────── Sales ─────────────
+@Controller('sales')
+export class SalesController {
+  constructor(readonly prisma: PrismaService, private readonly sales: SalesService) {}
+
+  @Post('enquiries') @Permission('enquiry', 'create')
+  enquiry(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, customer_id: uuid, doc_date: dateStr, channel: z.string().optional(), required_by: dateStr.optional(), lines: z.array(z.object({ item_id: uuid.optional(), description: z.string(), qty: z.coerce.number().positive(), uom: z.string() })).min(1) }), body);
+    return this.prisma.tx((tx) => this.sales.createEnquiry(tx, actor().companyId, b));
+  }
+
+  @Get('enquiries') @Permission('enquiry', 'view')
+  enquiries(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('enquiry', [...DOC_SORT, 'customer_id'], ['doc_no']).call(this, q, res);
+  }
+
+  @Post('cost-sheets') @Permission('cost_sheet', 'create')
+  costSheet(@Body() body: unknown) {
+    const b = parse(z.object({ item_id: uuid, enquiry_line_id: uuid.optional(), customer_id: uuid.optional(), quantity: z.coerce.number().positive(), overrides: z.any().optional() }), body);
+    return this.prisma.tx((tx) => this.sales.saveCostSheet(tx, actor().companyId, b));
+  }
+
+  @Post('quotations') @Permission('quotation', 'create')
+  quotation(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, customer_id: uuid, enquiry_id: uuid.optional(), doc_date: dateStr, valid_days: z.number().int().optional(), payment_terms: z.string().optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise.optional(), delivery_date: dateStr, cost_sheet_id: uuid.optional() })).min(1) }), body);
+    return this.prisma.tx((tx) => this.sales.createQuotation(tx, actor().companyId, b));
+  }
+
+  @Get('quotations') @Permission('quotation', 'view')
+  quotations(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('quotation', [...DOC_SORT, 'customer_id', 'total_paise'], ['doc_no']).call(this, q, res);
+  }
+
+  @Get('quotations/:id') @Permission('quotation', 'view')
+  async quotationGet(@Param('id') id: string) {
+    const q = await this.prisma.quotation.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    const sheets = await this.prisma.cost_sheet.findMany({ where: { id: { in: q.lines.map((l) => l.cost_sheet_id!).filter(Boolean) } } });
+    const showCost = !!can(actor(), 'cost_sheet', 'view');
+    return { ...q, cost_sheets: showCost ? sheets : [] };
+  }
+
+  @Post('quotations/:id/send') @Permission('quotation', 'edit')
+  send(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.sales.sendQuotation(tx, id));
+  }
+
+  @Post('customer-pos') @Permission('sales_order', 'create')
+  cpo(@Body() body: unknown) {
+    const b = parse(z.object({ customer_id: uuid, quotation_id: uuid.optional(), po_no: z.string(), po_date: dateStr, payment_terms: z.string().optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise, gst_percent: z.coerce.number(), delivery_date: dateStr })).min(1) }), body);
+    return this.prisma.tx((tx) => this.sales.capturePo(tx, actor().companyId, b));
+  }
+
+  @Post('customer-pos/:id/order') @Permission('sales_order', 'create')
+  order(@Param('id') id: string, @Body() body: any) {
+    const b = parse(z.object({ plant_id: uuid, override_mismatch: z.boolean().default(false) }), body);
+    if (b.override_mismatch && !can(actor(), 'sales_order', 'approve')) fail('forbidden', 'Only an approver can accept a mismatched PO');
+    return this.prisma.tx((tx) => this.sales.createOrderFromPo(tx, actor().companyId, id, b.plant_id, b.override_mismatch));
+  }
+
+  @Get('orders') @Permission('sales_order', 'view')
+  orders(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('sales_order', [...DOC_SORT, 'customer_id', 'total_paise', 'promised_date', 'at_risk'], ['doc_no']).call(this, q, res);
+  }
+
+  @Get('orders/:id') @Permission('sales_order', 'view')
+  timeline(@Param('id') id: string) {
+    return this.sales.timeline(id);
+  }
+
+  @Get('customers/:id/360') @Permission('customer', 'view')
+  async c360(@Param('id') id: string) {
+    const a = actor();
+    const c = await this.prisma.customer.findFirstOrThrow({ where: { id, company_id: a.companyId } });
+    const [orders, invoices, complaints, enquiries] = await Promise.all([
+      this.prisma.sales_order.findMany({ where: { customer_id: id }, orderBy: { doc_date: 'desc' }, take: 20 }),
+      this.prisma.invoice.findMany({ where: { customer_id: id }, orderBy: { doc_date: 'desc' }, take: 20 }),
+      this.prisma.customer_complaint.findMany({ where: { customer_id: id }, take: 20 }),
+      this.prisma.enquiry.findMany({ where: { customer_id: id }, orderBy: { doc_date: 'desc' }, take: 20 }),
+    ]);
+    const exposure = await this.prisma.tx((tx) => this.sales.creditExposure(tx, id, new Date()));
+    return { customer: c, orders, invoices, complaints, enquiries, exposure };
+  }
+}
+
+// ───────────── Planning ─────────────
+@Controller('planning')
+export class PlanningController {
+  constructor(readonly prisma: PrismaService, private readonly planning: PlanningService) {}
+
+  @Post('mrp') @Permission('mrp_run', 'create')
+  mrp(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid }), body);
+    return this.prisma.tx((tx) => this.planning.runMrp(tx, actor().companyId, b.plant_id, 'manual'));
+  }
+
+  @Get('mrp') @Permission('mrp_run', 'view')
+  runs() {
+    return this.prisma.mrp_run.findMany({ where: { company_id: actor().companyId }, orderBy: { started_at: 'desc' }, take: 20 });
+  }
+
+  @Get('board') @Permission('schedule', 'view')
+  board(@Query('plant_id') plantId: string, @Query('from') from: string, @Query('to') to: string) {
+    return this.planning.board(actor().companyId, plantId, new Date(from), new Date(to));
+  }
+
+  @Get('capacity') @Permission('schedule', 'view')
+  capacity(@Query('plant_id') plantId: string, @Query('from') from: string, @Query('to') to: string) {
+    return this.planning.capacity(actor().companyId, plantId, new Date(from), new Date(to));
+  }
+
+  @Post('schedule') @Permission('schedule', 'edit')
+  schedule(@Body() body: unknown) {
+    const b = parse(z.object({ job_card_id: uuid, machine_id: uuid, start_at: z.string().datetime({ offset: true }) }), body);
+    return this.prisma.tx((tx) => this.planning.schedule(tx, actor().companyId, { ...b, start_at: new Date(b.start_at) }));
+  }
+}
+
+// ───────────── Production / shop floor ─────────────
+@Controller('production')
+export class ProductionController {
+  constructor(readonly prisma: PrismaService, private readonly production: ProductionService, private readonly clock: Clock) {}
+
+  @Post('work-orders') @Permission('work_order', 'create')
+  create(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, item_id: uuid, qty: z.coerce.number().positive(), planned_start: dateStr.optional(), planned_end: dateStr.optional(), sales_order_id: uuid.optional() }), body);
+    return this.prisma.tx((tx) => this.production.createWorkOrder(tx, actor().companyId, b));
+  }
+
+  @Get('work-orders') @Permission('work_order', 'view')
+  list(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('work_order', [...DOC_SORT, 'item_id', 'planned_start', 'sales_order_id'], ['doc_no']).call(this, q, res);
+  }
+
+  @Get('work-orders/:id') @Permission('work_order', 'view')
+  get(@Param('id') id: string) {
+    return this.prisma.work_order.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { materials: true, job_cards: { orderBy: { seq: 'asc' } } } });
+  }
+
+  @Post('work-orders/:id/release') @Permission('work_order', 'approve')
+  release(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.production.release(tx, id));
+  }
+
+  @Post('work-orders/:id/close') @Permission('work_order', 'approve')
+  close(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.production.close(tx, id));
+  }
+
+  @Get('job-cards/qr/:token') @Permission('job_card', 'view')
+  byQr(@Param('token') token: string) {
+    return this.production.jobCardByQr(token);
+  }
+
+  @Get('job-cards') @Permission('job_card', 'view')
+  cards(@Query('status') status?: string, @Query('machine_id') machine?: string) {
+    return this.prisma.job_card.findMany({ where: { company_id: actor().companyId, ...(status ? { status } : { status: { in: ['ready', 'running', 'paused'] } }), ...(machine ? { machine_id: machine } : {}) }, include: { work_order: { select: { doc_no: true, item_id: true, qty: true } } }, orderBy: [{ planned_start: 'asc' }, { seq: 'asc' }], take: 200 });
+  }
+
+  @Post('job-cards/:id/start') @Permission('job_card', 'edit')
+  start(@Param('id') id: string, @Body() body: any) {
+    return this.prisma.tx((tx) => this.production.start(tx, id, body?.machine_id));
+  }
+
+  @Post('job-cards/:id/pause') @Permission('job_card', 'edit')
+  pause(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.production.pause(tx, id));
+  }
+
+  /** Operator entry; also the target of the offline queue sync (idempotent by client_entry_id). */
+  @Post('entries') @Permission('job_card', 'edit')
+  entry(@Body() body: unknown) {
+    const b = parse(z.object({ job_card_id: uuid, client_entry_id: z.string().optional(), operator_id: uuid.optional(), machine_id: uuid.optional(), start_at: z.string().datetime({ offset: true }), end_at: z.string().datetime({ offset: true }), good_qty: z.coerce.number().min(0), rework_qty: z.coerce.number().min(0).optional(), reject_qty: z.coerce.number().min(0).optional(), reject_reason: z.string().optional(), complete: z.boolean().optional() }), body);
+    return this.prisma.tx((tx) => this.production.recordEntry(tx, actor().companyId, { ...b, operator_id: b.operator_id, start_at: new Date(b.start_at), end_at: new Date(b.end_at) }));
+  }
+
+  /** Batch sync of queued offline entries; each is idempotent. */
+  @Post('sync') @Permission('job_card', 'edit')
+  async sync(@Body() body: unknown) {
+    const b = parse(z.object({ entries: z.array(z.any()).max(200) }), body);
+    const results = [];
+    for (const e of b.entries) {
+      try {
+        if (e.kind === 'downtime') results.push({ id: e.client_entry_id, ok: true, r: await this.downtime(e) });
+        else results.push({ id: e.client_entry_id, ok: true, r: await this.entry(e) });
+      } catch (err: any) {
+        results.push({ id: e.client_entry_id, ok: false, error: err?.message });
+      }
+    }
+    return { results };
+  }
+
+  @Post('downtime') @Permission('job_card', 'edit')
+  downtime(@Body() body: unknown) {
+    const b = parse(z.object({ machine_id: uuid, job_card_id: uuid.optional(), reason_code: z.enum(['breakdown', 'no_material', 'no_operator', 'setup', 'power', 'quality', 'other']), start_at: z.string().datetime({ offset: true }), end_at: z.string().datetime({ offset: true }).optional(), note: z.string().optional(), client_entry_id: z.string().optional() }), body);
+    return this.prisma.tx((tx) => this.production.downtime(tx, actor().companyId, { ...b, start_at: new Date(b.start_at), end_at: b.end_at ? new Date(b.end_at) : undefined }));
+  }
+
+  @Post('downtime/:id/end') @Permission('job_card', 'edit')
+  endDowntime(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.production.endDowntime(tx, id, this.clock.now()));
+  }
+
+  @Get('oee/:machineId') @Permission('work_order', 'view')
+  oee(@Param('machineId') machineId: string, @Query('date') date?: string) {
+    return this.production.oee(actor().companyId, machineId, date ?? istDate(this.clock.now()));
+  }
+
+  /** Supervisor live board / shop-floor display: machines with current job and status. */
+  @Get('live') @Permission('work_order', 'view')
+  async live(@Query('plant_id') plantId?: string) {
+    const a = actor();
+    const machines = await this.prisma.machine.findMany({ where: { company_id: a.companyId, ...(plantId ? { plant_id: plantId } : {}) }, orderBy: { code: 'asc' } });
+    const running = await this.prisma.job_card.findMany({ where: { company_id: a.companyId, status: { in: ['running', 'paused', 'ready'] }, machine_id: { in: machines.map((m) => m.id) } }, include: { work_order: { select: { doc_no: true, qty: true } } } });
+    return machines.map((m) => ({ ...m, jobs: running.filter((j) => j.machine_id === m.id) }));
+  }
+}
+
+// ───────────── Job work ─────────────
+@Controller('jobwork')
+export class JobworkController {
+  constructor(readonly prisma: PrismaService, private readonly jw: JobworkService) {}
+
+  @Post('challans') @Permission('jobwork_challan', 'create')
+  create(@Body() body: unknown) {
+    const b = parse(z.object({ plant_id: uuid, vendor_id: uuid, process: z.string(), rate_per_unit_paise: paise.optional(), expected_days: z.number().int().optional(), doc_date: dateStr, goods_kind: z.enum(['inputs', 'capital_goods']).optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), lot_id: uuid.optional() })).min(1) }), body);
+    return this.prisma.tx((tx) => this.jw.createChallan(tx, actor().companyId, b));
+  }
+
+  @Get('challans') @Permission('jobwork_challan', 'view')
+  list(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('jobwork_challan', [...DOC_SORT, 'vendor_id', 'expected_return'], ['doc_no', 'process']).call(this, q, res);
+  }
+
+  @Get('challans/:id') @Permission('jobwork_challan', 'view')
+  get(@Param('id') id: string) {
+    return this.prisma.jobwork_challan.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+  }
+
+  @Post('challans/:id/send') @Permission('jobwork_challan', 'edit')
+  send(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.jw.send(tx, id));
+  }
+
+  @Post('receipts') @Permission('jobwork_challan', 'edit')
+  receive(@Body() body: unknown) {
+    const b = parse(z.object({ challan_line_id: uuid, doc_date: dateStr, qty_received: z.coerce.number().min(0), process_loss: z.coerce.number().min(0).optional(), scrap_returned: z.coerce.number().min(0).optional() }), body);
+    return this.prisma.tx((tx) => this.jw.receive(tx, actor().companyId, b));
+  }
+
+  @Post('challans/:id/close') @Permission('jobwork_challan', 'approve')
+  close(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.jw.close(tx, id));
+  }
+
+  @Post('bills') @Permission('vendor_bill', 'create')
+  bill(@Body() body: unknown) {
+    const b = parse(z.object({ challan_id: uuid, vendor_invoice_no: z.string(), doc_date: dateStr, qty: z.coerce.number().positive(), rate_per_unit_paise: paise.optional() }), body);
+    return this.prisma.tx((tx) => this.jw.bill(tx, actor().companyId, b));
+  }
+
+  @Get('at-vendor') @Permission('jobwork_challan', 'view')
+  atVendor() {
+    return this.jw.atVendor(actor().companyId);
+  }
+
+  @Get('itc04') @Permission('jobwork_challan', 'export')
+  itc04(@Query('from') from: string, @Query('to') to: string) {
+    return this.jw.itc04(actor().companyId, d(from), d(to));
+  }
+}
+
+// ───────────── Maintenance ─────────────
+@Controller('maintenance')
+export class MaintenanceController {
+  constructor(readonly prisma: PrismaService, private readonly mnt: MaintenanceService) {}
+
+  @Post('breakdowns') @Permission('breakdown_ticket', 'create')
+  report(@Body() body: unknown) {
+    const b = parse(z.object({ machine_id: uuid, symptom: z.string().min(3), photo_file_id: uuid.optional() }), body);
+    return this.prisma.tx((tx) => this.mnt.reportBreakdown(tx, actor().companyId, b));
+  }
+
+  @Get('breakdowns') @Permission('breakdown_ticket', 'view')
+  list(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('breakdown_ticket', ['doc_no', 'status', 'reported_at', 'machine_id'], ['doc_no', 'symptom']).call(this, q, res);
+  }
+
+  @Post('breakdowns/:id/attend') @Permission('breakdown_ticket', 'edit')
+  attend(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.mnt.attend(tx, id));
+  }
+
+  @Post('breakdowns/:id/close') @Permission('breakdown_ticket', 'edit')
+  close(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ cause: z.string(), spares: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive() })).optional() }), body);
+    return this.prisma.tx((tx) => this.mnt.close(tx, id, b.cause, b.spares));
+  }
+
+  @Get('pm') @Permission('pm_schedule', 'view')
+  pm() {
+    return this.prisma.pm_schedule.findMany({ where: { company_id: actor().companyId }, orderBy: { next_due: 'asc' } });
+  }
+
+  @Post('pm/:id/complete') @Permission('pm_schedule', 'edit')
+  completePm(@Param('id') id: string) {
+    return this.prisma.tx((tx) => this.mnt.completePm(tx, id));
+  }
+
+  @Get('reliability/:machineId') @Permission('breakdown_ticket', 'view')
+  reliability(@Param('machineId') id: string, @Query('from') from: string, @Query('to') to: string) {
+    return this.mnt.reliability(id, d(from), d(to));
+  }
+
+  @Get('tools') @Permission('tool', 'view')
+  tools() {
+    return this.prisma.tool.findMany({ where: { company_id: actor().companyId }, orderBy: { code: 'asc' } });
+  }
+}
+
+// ───────────── Dispatch & e-invoice ─────────────
+@Controller('dispatch')
+export class DispatchController {
+  constructor(readonly prisma: PrismaService, private readonly dispatch: DispatchService, private readonly einvoice: EinvoiceService) {}
+
+  @Get('ready') @Permission('invoice', 'view')
+  ready(@Query('plant_id') plantId: string) {
+    return this.dispatch.ready(actor().companyId, plantId);
+  }
+
+  /** One action: invoice + stock out + postings + IRN + e-way bill. */
+  @Post('invoices') @Permission('invoice', 'create')
+  create(@Body() body: unknown) {
+    const b = parse(z.object({ sales_order_id: uuid, doc_date: dateStr, lines: z.array(z.object({ sales_order_line_id: uuid, qty: z.coerce.number().positive(), lot_id: uuid.optional() })).min(1), transport: z.object({ distance_km: z.number().int().positive().optional(), vehicle_no: z.string().optional(), transporter_id: uuid.optional(), transporter_name: z.string().optional(), lr_no: z.string().optional() }).optional() }), body);
+    return this.dispatch.dispatch(actor().companyId, b);
+  }
+
+  @Get('invoices') @Permission('invoice', 'view')
+  list(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('invoice', [...DOC_SORT, 'customer_id', 'einvoice_status', 'due_date', 'total_paise'], ['doc_no']).call(this, q, res);
+  }
+
+  @Get('invoices/:id') @Permission('invoice', 'view')
+  async get(@Param('id') id: string) {
+    const inv = await this.prisma.invoice.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    const [einvoice, eway] = await Promise.all([this.prisma.einvoice.findUnique({ where: { doc_id: id } }), this.prisma.eway_bill.findMany({ where: { ref_id: id } })]);
+    return { ...inv, einvoice, eway_bills: eway };
+  }
+
+  @Get('invoices/:id/print') @Permission('invoice', 'print')
+  async print(@Param('id') id: string) {
+    const inv = await this.dispatch.assertPrintable(id, !!can(actor(), 'invoice', 'print_without_irn'));
+    const e = await this.prisma.einvoice.findUnique({ where: { doc_id: id } });
+    return { invoice: inv, irn: e?.irn, signed_qr: e?.signed_qr };
+  }
+
+  @Post('invoices/:id/retry-irn') @Permission('invoice', 'edit')
+  retry(@Param('id') id: string) {
+    return this.einvoice.generate(id);
+  }
+
+  @Post('invoices/:id/cancel') @Permission('invoice', 'cancel')
+  cancel(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ reason_code: z.enum(['1', '2', '3', '4']), remark: z.string().min(3) }), body);
+    return this.dispatch.cancel(actor().companyId, id, b.reason_code, b.remark);
+  }
+
+  @Post('invoices/:id/pod') @Permission('invoice', 'edit')
+  pod(@Param('id') id: string, @Body() body: any) {
+    return this.prisma.tx((tx) => this.dispatch.recordPod(tx, id, body?.file_id));
+  }
+
+  @Get('einvoice/without-irn') @Permission('invoice', 'view')
+  withoutIrn() {
+    return this.einvoice.withoutIrn(actor().companyId);
+  }
+}
+
+// ───────────── Finance ─────────────
+@Controller('finance')
+export class FinanceController {
+  constructor(readonly prisma: PrismaService, private readonly finance: FinanceService) {}
+
+  @Post('receipts') @Permission('payment', 'create')
+  receipt(@Body() body: unknown) {
+    const b = parse(z.object({ customer_id: uuid, bank_ledger_id: uuid, doc_date: dateStr, reference: z.string().optional(), tds_paise: paise.optional(), allocations: z.array(z.object({ invoice_id: uuid, amount_paise: paise })).min(1) }), body);
+    return this.prisma.tx((tx) => this.finance.receive(tx, actor().companyId, b));
+  }
+
+  @Get('receivables') @Permission('invoice', 'view')
+  receivables() {
+    return this.finance.receivablesAgeing(actor().companyId);
+  }
+
+  @Get('payables') @Permission('vendor_bill', 'view')
+  payables() {
+    return this.finance.payablesAgeing(actor().companyId);
+  }
+
+  @Get('job-cost/:woId') @Permission('job_cost', 'view')
+  jobCost(@Param('woId') woId: string) {
+    return this.finance.jobCost(woId);
+  }
+
+  @Get('gst/outward') @Permission('invoice', 'export')
+  async outward(@Query('from') from: string, @Query('to') to: string) {
+    const rows = await this.prisma.invoice.findMany({ where: { company_id: actor().companyId, doc_date: { gte: d(from), lte: d(to) } }, include: { lines: true }, orderBy: { doc_date: 'asc' } });
+    const hsn = new Map<string, any>();
+    for (const r of rows.filter((x) => x.status === 'saved'))
+      for (const l of r.lines) {
+        const h = hsn.get(l.hsn) ?? { hsn: l.hsn, qty: 0, taxable_paise: 0n, cgst_paise: 0n, sgst_paise: 0n, igst_paise: 0n };
+        h.qty += Number(l.qty); h.taxable_paise += l.taxable_paise; h.cgst_paise += l.cgst_paise; h.sgst_paise += l.sgst_paise; h.igst_paise += l.igst_paise;
+        hsn.set(l.hsn, h);
+      }
+    return { invoices: rows, hsn_summary: [...hsn.values()] };
+  }
+}
+
+// ───────────── Dashboard, WhatsApp inbound ─────────────
+@Controller('dashboard')
+export class DashboardController {
+  constructor(private readonly dash: DashboardService) {}
+
+  @Get() @Permission('dashboard', 'view')
+  get() {
+    const a = actor();
+    return this.dash.get(a.companyId, a.userId);
+  }
+
+  @Post('ask') @Permission('dashboard', 'view')
+  ask(@Body() body: unknown) {
+    const b = parse(z.object({ q: z.string().min(2).max(300) }), body);
+    return this.dash.ask(actor().companyId, b.q);
+  }
+}
+
+/**
+ * WhatsApp inbound webhook (SPEC §6.3): button taps "task:<id>:<action>" become task actions;
+ * free text "where is SO-…" goes to the query handler. The provider signature check belongs
+ * in the real adapter; the mock accepts a shared token from settings/env.
+ */
+@Controller('webhooks')
+export class WebhookController {
+  constructor(private readonly prisma: PrismaService, private readonly engine: TaskEngine, private readonly approvals: ApprovalService, private readonly dash: DashboardService, private readonly auth: AuthService) {}
+
+  @Public() @Post('whatsapp')
+  async whatsapp(@Body() body: any, @Query('token') token: string) {
+    if (!process.env.WHATSAPP_WEBHOOK_TOKEN || token !== process.env.WHATSAPP_WEBHOOK_TOKEN) fail('forbidden', 'Bad webhook token');
+    const b = parse(z.object({ from: z.string(), text: z.string().optional(), buttonId: z.string().optional() }), body);
+    const user = await this.prisma.user.findFirst({ where: { mobile: b.from, active: true } });
+    if (!user) return { reply: 'This number is not registered.' };
+    if (b.buttonId?.startsWith('task:')) {
+      const [, taskId, action] = b.buttonId.split(':');
+      const t = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId } });
+      if (t.owner_user_id !== user.id) return { reply: 'This task is not assigned to you.' };
+      if (action === 'acknowledge') await this.engine.acknowledge(taskId, user.id);
+      else if (action === 'approve' || action === 'reject') {
+        const a = await this.auth.loadActor(user.id);
+        await this.prisma.tx((tx) => this.approvals.decide(tx, a!, (t.context as any).payload.approval_id, action));
+      } else return { reply: `Open the app to ${action}.` };
+      return { reply: `Done: ${action} on "${t.title}".` };
+    }
+    if (b.text) return { reply: (await this.dash.ask(user.company_id, b.text)).answer };
+    return { reply: 'OK' };
+  }
+}
+
+// ───────────── Portals (separate realm; own records only) ─────────────
+@Controller('portal')
+@Realm('customer', 'vendor')
+export class PortalController {
+  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService) {}
+
+  @Get('orders')
+  async orders() {
+    const a = actor();
+    if (a.realm === 'customer') return this.prisma.sales_order.findMany({ where: { company_id: a.companyId, customer_id: a.partyId! }, include: { lines: true }, orderBy: { doc_date: 'desc' } });
+    return this.prisma.purchase_order.findMany({ where: { company_id: a.companyId, vendor_id: a.partyId!, status: { notIn: ['draft', 'pending_approval'] } }, include: { lines: true }, orderBy: { doc_date: 'desc' } });
+  }
+
+  @Get('documents')
+  async documents() {
+    const a = actor();
+    if (a.realm === 'customer') return this.prisma.invoice.findMany({ where: { company_id: a.companyId, customer_id: a.partyId! }, orderBy: { doc_date: 'desc' } });
+    return this.prisma.vendor_bill.findMany({ where: { company_id: a.companyId, vendor_id: a.partyId! }, orderBy: { doc_date: 'desc' } });
+  }
+
+  @Post('orders/:id/acknowledge')
+  async ack(@Param('id') id: string, @Body() body: any) {
+    const a = actor();
+    if (a.realm !== 'vendor') fail('forbidden', 'Only vendors acknowledge POs');
+    const po = await this.prisma.purchase_order.findFirstOrThrow({ where: { id, vendor_id: a.partyId! } });
+    return this.prisma.tx((tx) => this.purchase.acknowledge(tx, po.id, body?.committed_date));
+  }
+}
+
+// ───────────── Compliance ─────────────
+@Controller('compliance')
+export class ComplianceController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get('calendar') @Permission('compliance', 'view')
+  calendar() {
+    return this.prisma.statutory_calendar_item.findMany({ where: { company_id: actor().companyId }, orderBy: { due_date: 'asc' } });
+  }
+
+  @Get('licences') @Permission('compliance', 'view')
+  licences() {
+    return this.prisma.licence.findMany({ where: { company_id: actor().companyId }, orderBy: { expiry_date: 'asc' } });
+  }
+
+  @Put('calendar/:id/done') @Permission('compliance', 'edit')
+  async done(@Param('id') id: string, @Body() body: any) {
+    await this.prisma.statutory_calendar_item.findFirstOrThrow({ where: { id, company_id: actor().companyId } });
+    return this.prisma.statutory_calendar_item.update({ where: { id }, data: { status: 'done', proof_file_id: body?.proof_file_id } });
+  }
+}

@@ -1,0 +1,88 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:'Space Grotesk';src:url(file:///root/.fonts/SpaceGrotesk.ttf);font-weight:300 700}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,sans-serif;font-size:15px;color:#141A33;background:#F3F5FB;width:1600px;min-height:800px;display:flex;align-items:stretch}
+.side{width:236px;flex:none;background:linear-gradient(180deg,#0B1D66 0%,#081650 100%);padding:22px 16px;color:#C9D2F5}
+.logo{display:flex;align-items:center;gap:10px;padding:0 6px 22px}
+.lm{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#3DE2E5,#3B2FD9);display:flex;align-items:center;justify-content:center;font-weight:800;color:#0B1D66;font-size:17px}
+.ln{font-family:'Space Grotesk';font-weight:700;font-size:19px;color:#fff;line-height:1}
+.ls{font-size:10px;letter-spacing:3px;color:#3DE2E5;margin-top:3px}
+.nav{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:9px;font-size:14px;margin-bottom:2px}
+.nav i{width:17px;height:17px;border-radius:5px;border:1.5px solid #8793CF;flex:none}
+.nav.on{background:#1B2F8A;color:#fff;font-weight:600}
+.nav.on i{background:#3DE2E5;border-color:#3DE2E5}
+.nl{font-size:10px;letter-spacing:2.5px;color:#7F8BC4;padding:16px 12px 8px}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.top{height:64px;flex:none;background:#fff;border-bottom:1px solid #E4E8F3;display:flex;align-items:center;justify-content:space-between;padding:0 28px}
+.search{width:420px;background:#F1F3FA;border-radius:10px;padding:10px 14px;color:#6B7499;font-size:13.5px}
+.tr{display:flex;align-items:center;gap:16px;font-size:13.5px;color:#6B7499}
+.tr b{color:#141A33}
+.bell{width:36px;height:36px;border:1px solid #E4E8F3;border-radius:10px;position:relative}
+.bell:after{content:'';position:absolute;right:9px;top:9px;width:7px;height:7px;border-radius:50%;background:#E0364C}
+.av{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#6A5CF0,#3B2FD9);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+.page{flex:1;padding:24px 28px;display:flex;flex-direction:column;gap:16px;min-height:0}
+.ph{display:flex;justify-content:space-between;align-items:center}
+h1{font-family:'Space Grotesk';font-size:26px;font-weight:700;letter-spacing:-.3px}
+.sub{color:#6B7499;font-size:14px;margin-top:3px}
+.btns{display:flex;gap:10px}
+.btn{padding:10px 16px;border-radius:10px;border:1px solid #E4E8F3;background:#fff;font-weight:600;font-size:14px}
+.btn.pri{background:#1800AD;color:#fff;border-color:#1800AD}
+.btn.cy{background:#3DE2E5;color:#0B1D66;border-color:#3DE2E5}
+.row{display:flex;gap:16px;min-height:0}
+.card{background:#fff;border:1px solid #E4E8F3;border-radius:16px;padding:18px 20px;min-width:0}
+.f1{flex:1}.f2{flex:2}.f3{flex:3}
+.kl{color:#6B7499;font-size:13px}
+.kv{font-family:'Space Grotesk';font-size:30px;font-weight:700;margin:4px 0 2px;letter-spacing:-.5px}
+.kv small{font-size:15px;color:#6B7499;font-weight:500}
+.kn{font-size:13px;font-weight:600}
+.g{color:#12A46B}.r{color:#E0364C}.a{color:#C77700}.b{color:#1800AD}.m{color:#6B7499}
+.ct{font-family:'Space Grotesk';font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.ct a{font-family:Inter;font-size:13px;color:#1800AD;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;color:#6B7499;font-weight:600;font-size:12px;padding:8px 10px;border-bottom:1px solid #E4E8F3;text-transform:uppercase;letter-spacing:.5px}
+td{padding:10px 10px;border-bottom:1px solid #EEF1F8}
+tr:last-child td{border-bottom:none}
+td.n,th.n{text-align:right}
+td b{font-weight:600}
+.pill{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;white-space:nowrap}
+.pg{background:#E3F6EE;color:#0E8F5C}.pr{background:#FDE7EA;color:#C8253B}.pa{background:#FFF1DC;color:#B56A00}.pb{background:#E9E6FF;color:#1800AD}.pc{background:#DDF8F9;color:#0B7F86}.pn{background:#EEF1F8;color:#4A5275}
+.bar{height:8px;border-radius:5px;background:#E9ECF6;overflow:hidden}
+.bar span{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#3B2FD9,#3DE2E5)}
+.bar.rd span{background:#E0364C}.bar.am span{background:#F0A63A}
+.ai{background:linear-gradient(160deg,#0B1D66,#1800AD);color:#fff;border:none}
+.tag{display:inline-block;background:#3DE2E5;color:#0B1D66;font-size:10.5px;font-weight:800;letter-spacing:1.5px;padding:3px 9px;border-radius:6px}
+.ai h2{font-family:'Space Grotesk';font-size:19px;margin:10px 0 12px}
+.ait{background:rgba(255,255,255,.08);border-radius:10px;padding:11px 13px;font-size:13.5px;line-height:1.4;margin-bottom:8px}
+.ait a{color:#3DE2E5;font-weight:600}
+.ask{background:#fff;border-radius:10px;padding:10px 12px;color:#6B7499;font-size:13px;display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+.ask span{background:#3DE2E5;color:#0B1D66;font-weight:700;padding:4px 10px;border-radius:7px}
+.li{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #EEF1F8;font-size:13.5px}
+.li:last-child{border-bottom:none}
+.li small{display:block;color:#6B7499;font-size:12.5px;margin-top:2px}
+.tabs{display:flex;gap:26px;border-bottom:1px solid #E4E8F3;font-size:14px;color:#6B7499}
+.tabs div{padding:0 2px 10px}
+.tabs .on{color:#1800AD;font-weight:700;border-bottom:2.5px solid #1800AD}
+.hd{display:flex;align-items:center;gap:18px}
+.ic{width:58px;height:58px;border-radius:14px;background:linear-gradient(135deg,#3B2FD9,#3DE2E5);color:#fff;font-family:'Space Grotesk';font-weight:700;font-size:20px;display:flex;align-items:center;justify-content:center;flex:none}
+.meta{display:flex;gap:30px;margin-left:auto;font-size:13px;color:#6B7499}
+.meta b{display:block;color:#141A33;font-size:14px;margin-top:3px}
+.bars{display:flex;align-items:flex-end;gap:14px;height:100%;padding-top:6px}
+.bc{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end;font-size:12px;color:#6B7499}
+.bb{width:100%;display:flex;gap:5px;align-items:flex-end;flex:1}
+.bb div{flex:1;border-radius:6px 6px 0 0}
+.pl{background:#DDE1F2}.ac{background:linear-gradient(180deg,#3B2FD9,#3DE2E5)}
+.fld{border:1px solid #E4E8F3;border-radius:10px;padding:9px 12px;margin-bottom:10px}
+.fld small{display:block;color:#6B7499;font-size:11.5px;margin-bottom:2px}
+.fld b{font-size:14px}
+</style></head><body>
+<div class="side"><div class="logo"><div class="lm">M</div><div><div class="ln">MahiSys</div><div class="ls">ERP</div></div></div><div class="nav"><i></i>Dashboard</div><div class="nav"><i></i>Sales</div><div class="nav"><i></i>Engineering</div><div class="nav"><i></i>Planning</div><div class="nav"><i></i>Purchase</div><div class="nav"><i></i>Stores</div><div class="nav"><i></i>Production</div><div class="nav"><i></i>Job Work</div><div class="nav"><i></i>Quality</div><div class="nav on"><i></i>Maintenance</div><div class="nav"><i></i>Dispatch</div><div class="nav"><i></i>GST e-Invoice</div><div class="nav"><i></i>Costing</div><div class="nav"><i></i>Accounts</div><div class="nl">CUSTOMISE</div><div class="nav"><i></i>Form Builder</div><div class="nav"><i></i>Workflows</div><div class="nav"><i></i>Reports</div></div>
+<div class="main"><div class="top"><div class="search">Search orders, items, work orders, vendors… ⌘K</div><div class="tr"><span>Company: <b>Precision Components Pvt Ltd</b> · Chakan Plant</span><div class="bell"></div><div class="av">RK</div></div></div>
+<div class="page">
+<div class="ph"><div><h1>Maintenance · Plant 1</h1><div class="sub">14 machines · 38 tools and dies tracked · 1 breakdown open</div></div><div class="btns"><div class="btn">PM calendar</div><div class="btn">Spares</div><div class="btn pri">+ Breakdown ticket</div></div></div>
+<div class="row"><div class="card f1"><div class="kl">Breakdowns open</div><div class="kv">1</div><div class="kn r">VMC-3 · 4 h 40 m</div></div><div class="card f1"><div class="kl">PM due this week</div><div class="kv">4</div><div class="kn g">All slotted on the plan</div></div><div class="card f1"><div class="kl">MTTR this month</div><div class="kv">2.4 h</div><div class="kn b">MTBF 212 h</div></div><div class="card f1"><div class="kl">Tools near life limit</div><div class="kv">2</div><div class="kn a">Die D-118 · Mould M-07</div></div></div>
+<div class="row" style="flex:1">
+<div class="card f3"><div class="ct">Work list<a>Filters ▾</a></div><table><tr><th class="">Asset</th><th class="">Task</th><th class="">Type</th><th class="">When</th><th class="">Owner</th><th class="">Status</th></tr><tr><td class=""><b>VMC-3</b></td><td class="">Spindle drive fault</td><td class="">Breakdown</td><td class="">Since 09:40</td><td class="">Tech A</td><td class=""><span class="pill pr">Attending</span></td></tr><tr><td class=""><b>CNC-1</b></td><td class="">Monthly PM · 14 checks</td><td class="">Preventive</td><td class="">Thu 4 Dec</td><td class="">Tech B</td><td class=""><span class="pill pg">Scheduled</span></td></tr><tr><td class=""><b>Die D-118</b></td><td class="">Refurbish before next run</td><td class="">Tool life</td><td class="">3,800 strokes left</td><td class="">Tool room</td><td class=""><span class="pill pa">Due soon</span></td></tr><tr><td class=""><b>Compressor C-1</b></td><td class="">Quarterly service</td><td class="">AMC</td><td class="">12 Dec</td><td class="">Airtek Service</td><td class=""><span class="pill pg">Scheduled</span></td></tr><tr><td class=""><b>CNC-2</b></td><td class="">Coolant change, way-oil top-up</td><td class="">Preventive</td><td class="">Sat 6 Dec</td><td class="">Tech B</td><td class=""><span class="pill pg">Scheduled</span></td></tr><tr><td class=""><b>Mould M-07</b></td><td class="">4,10,000 of 5,00,000 shots</td><td class="">Tool life</td><td class="">90,000 shots left</td><td class="">Tool room</td><td class=""><span class="pill pa">Watch</span></td></tr></table></div>
+<div class="card f2"><div class="ct">VMC-3 · breakdown BD-0214</div><div class="fld"><small>Reported by operator, from phone</small><b>09:40 · “Spindle alarm 2031, not starting”</b></div><div class="fld"><small>Impact</small><b class="r">WO-1040 and WO-1049 moved · SO-2291 slips 1 day</b></div>
+<div class="ct" style="margin-top:8px">Die D-118 life</div><div class="li" style="border:none;padding-bottom:4px"><span>46,200 of 50,000 strokes</span><b>92%</b></div><div class="bar am"><span style="width:92%"></span></div>
+<div class="ct" style="margin-top:14px">VMC-3 history</div><div class="li"><div><b>Spindle bearing replaced</b><small>Mar 2026 · 6 h down</small></div><b>₹38,000</b></div><div class="li"><div><b>Coolant pump</b><small>Aug 2026 · 2 h down</small></div><b>₹6,500</b></div></div>
+</div></div></div></body></html>

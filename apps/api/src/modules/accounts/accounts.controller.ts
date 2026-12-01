@@ -1,0 +1,128 @@
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { PrismaService } from '../../common/prisma.service';
+import { actor } from '../../common/context';
+import { d } from '../../common/util';
+import { z, parse, dateStr, uuid, paise } from '../../common/zod';
+import { Permission } from '../platform/guards';
+import { ReportsService } from './reports.service';
+import { PostingService } from './posting.service';
+import { AuditService } from '../platform/audit.service';
+import { fiscalYearOf } from '@mahisys/domain';
+
+const range = (q: any) => {
+  const to = q?.to ? d(q.to) : new Date();
+  const from = q?.from ? d(q.from) : fiscalYearOf(to).start;
+  return { from, to };
+};
+
+@Controller('accounts')
+export class AccountsController {
+  constructor(private readonly prisma: PrismaService, private readonly reports: ReportsService, private readonly posting: PostingService, private readonly audit: AuditService) {}
+
+  @Get('chart') @Permission('ledger_account', 'view')
+  async chart() {
+    const c = actor().companyId;
+    const [groups, accounts] = await Promise.all([
+      this.prisma.account_group.findMany({ where: { company_id: c }, orderBy: { sort_order: 'asc' } }),
+      this.prisma.ledger_account.findMany({ where: { company_id: c }, orderBy: { code: 'asc' } }),
+    ]);
+    return { groups, accounts };
+  }
+
+  @Post('ledger-accounts') @Permission('ledger_account', 'create')
+  async addAccount(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ code: z.string(), name: z.string(), group_id: uuid, is_bank: z.boolean().default(false) }), body);
+    return this.prisma.tx(async (tx) => {
+      const row = await tx.ledger_account.create({ data: { company_id: a.companyId, ...b } });
+      await this.audit.record(tx, 'ledger_account', row.id, 'create', undefined, row);
+      return row;
+    });
+  }
+
+  @Get('trial-balance') @Permission('voucher', 'view')
+  tb(@Query() q: any) {
+    const { from, to } = range(q);
+    return this.reports.trialBalance(actor().companyId, from, to);
+  }
+
+  @Get('profit-loss') @Permission('voucher', 'view')
+  pl(@Query() q: any) {
+    const { from, to } = range(q);
+    return this.reports.profitAndLossCompare(actor().companyId, from, to);
+  }
+
+  @Get('balance-sheet') @Permission('voucher', 'view')
+  bs(@Query('as_of') asOf?: string) {
+    return this.reports.balanceSheet(actor().companyId, asOf ? d(asOf) : new Date());
+  }
+
+  @Get('ledger/:accountId') @Permission('voucher', 'view')
+  ledger(@Param('accountId') accountId: string, @Query() q: any) {
+    const { from, to } = range(q);
+    return this.reports.ledger(actor().companyId, accountId, from, to, q?.party_id);
+  }
+
+  @Get('day-book') @Permission('voucher', 'view')
+  dayBook(@Query() q: any) {
+    const { from, to } = range(q);
+    return this.reports.dayBook(actor().companyId, from, to, q?.voucher_type);
+  }
+
+  @Get('vouchers/:id') @Permission('voucher', 'view')
+  voucher(@Param('id') id: string) {
+    return this.prisma.voucher.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+  }
+
+  @Post('vouchers') @Permission('voucher', 'create')
+  async manual(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(
+      z.object({
+        voucher_type: z.enum(['journal', 'receipt', 'payment', 'contra']),
+        doc_date: dateStr,
+        narration: z.string().optional(),
+        lines: z.array(z.object({ account_id: uuid, debit_paise: paise.default('0'), credit_paise: paise.default('0'), party_type: z.string().optional(), party_id: uuid.optional(), cost_centre_id: uuid.optional() })).min(2),
+      }),
+      body,
+    );
+    return this.prisma.tx(async (tx) => {
+      const v = await this.posting.postManual(tx, {
+        companyId: a.companyId, docDate: d(b.doc_date), voucherType: b.voucher_type, narration: b.narration,
+        lines: b.lines.map((l) => ({ accountId: l.account_id, debitPaise: l.debit_paise, creditPaise: l.credit_paise, partyType: l.party_type, partyId: l.party_id, costCentreId: l.cost_centre_id })),
+      });
+      await this.audit.record(tx, 'voucher', v.id, 'post', undefined, v);
+      return v;
+    });
+  }
+
+  @Post('vouchers/:id/reverse') @Permission('voucher', 'cancel')
+  async reverse(@Param('id') id: string, @Body() body: any) {
+    const b = parse(z.object({ doc_date: dateStr, reason: z.string().min(3) }), body);
+    return this.prisma.tx(async (tx) => {
+      const r = await this.posting.reverse(tx, id, d(b.doc_date), b.reason);
+      await this.audit.record(tx, 'voucher', id, 'reverse', undefined, { reversal: r.id, reason: b.reason });
+      return r;
+    });
+  }
+
+  @Get('periods') @Permission('accounting_period', 'view')
+  periods() {
+    return this.prisma.accounting_period.findMany({ where: { company_id: actor().companyId }, orderBy: { start_date: 'asc' } });
+  }
+
+  @Post('periods/:id/lock') @Permission('accounting_period', 'approve')
+  async lock(@Param('id') id: string) {
+    const a = actor();
+    return this.prisma.tx(async (tx) => {
+      const p = await tx.accounting_period.update({ where: { id }, data: { locked: true, locked_by: a.userId, locked_at: new Date() } });
+      await this.audit.record(tx, 'accounting_period', id, 'lock', undefined, p);
+      return p;
+    });
+  }
+
+  @Get('invariants') @Permission('voucher', 'view')
+  invariants() {
+    return this.reports.invariants(actor().companyId);
+  }
+}

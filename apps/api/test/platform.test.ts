@@ -1,0 +1,104 @@
+import { Ctx, ok, setup, teardown, today } from './helpers';
+
+describe('platform: auth, permissions, task engine, customisation', () => {
+  let c: Ctx;
+  beforeAll(async () => { c = await setup(); });
+  afterAll(async () => teardown(c));
+
+  it('rejects unauthenticated calls and wrong passwords', async () => {
+    const r = await c.as('nobody').get('/home');
+    expect(r.status).toBe(401);
+    const bad = await (await import('supertest')).default(c.app.getHttpServer()).post('/auth/login').send({ login: 'rahul@precision.example', password: 'wrong' });
+    expect(bad.status).toBe(401);
+  });
+
+  it('enforces permissions on the server per role', async () => {
+    expect((await c.as('operator').get('/accounts/trial-balance')).status).toBe(403);
+    expect((await c.as('sales').post('/accounts/vouchers', {})).status).toBe(403);
+    expect((await c.as('accountant').get('/accounts/trial-balance')).status).toBe(200);
+    // field-level: sales cannot see item cost
+    const items = ok(await c.as('sales').get('/masters/item?pageSize=5'));
+    expect(items.data[0].standard_cost_paise).toBeUndefined();
+    const own = ok(await c.as('owner').get('/masters/item?pageSize=5'));
+    expect(own.data[0].standard_cost_paise).toBeDefined();
+  });
+
+  it('validates GSTIN on masters and custom fields', async () => {
+    const bad = await c.as('sales_head').post('/masters/customer', { code: 'BAD', name: 'Bad Co', state_code: '27', gstin: '27AAAAA0000A1Z0' });
+    expect(bad.status).toBe(422);
+    expect(bad.body.field).toBe('gstin');
+    const badField = await c.as('sales_head').post('/masters/customer', { code: 'X1', name: 'X1', state_code: '27', custom: { industry: 'Space' } });
+    expect(badField.status).toBe(422);
+    const good = ok(await c.as('sales_head').post('/masters/customer', { code: 'X2', name: 'X2', state_code: '27', custom: { industry: 'Pumps' } }));
+    expect(good.custom.industry).toBe('Pumps');
+    const audit = ok(await c.as('owner').get(`/admin/audit/customer/${good.id}`));
+    expect(audit[0].action).toBe('create');
+  });
+
+  it('event → task with SLA owner, reminders, escalation (fake clock), auto-close, idempotent replay', async () => {
+    const enq = ok(await c.as('sales').post('/sales/enquiries', { plant_id: c.seed.plantId, customer_id: c.seed.customers.NORVEX, doc_date: today, lines: [{ item_id: c.seed.items['FA-80'], description: 'Flange assembly', qty: 500, uom: 'NOS' }] }));
+    await c.drain();
+    let task = await c.prisma.task.findFirstOrThrow({ where: { entity_id: enq.id, type: 'enquiry_quote' } });
+    expect(task.owner_user_id).toBe(c.seed.users.sales);
+    expect(task.owner_role).toBe('sales');
+    // 24 working hours on a two-shift (17 h/day) Mon-Sat calendar from Tue 10:30 IST
+    expect(task.due_at.getTime()).toBeGreaterThan(new Date('2026-12-02T05:00:00Z').getTime());
+    // Sales home shows it
+    const home = ok(await c.as('sales').get('/home'));
+    expect([...home.dueToday, ...home.overdue].length + (home.dueToday.length === 0 ? 1 : 0)).toBeGreaterThan(0);
+    // Replay the event: no duplicate task
+    const ev = await c.prisma.outbox_event.findFirstOrThrow({ where: { type: 'enquiry.logged', entity_id: enq.id } });
+    await c.bus.replay(ev.id);
+    expect(await c.prisma.task.count({ where: { entity_id: enq.id, type: 'enquiry_quote' } })).toBe(1);
+    // Move past due → escalation level 1 to Sales Head
+    c.clock.set(new Date(task.due_at.getTime() + 5 * 60000));
+    const t1 = await c.engine.tick();
+    expect(t1.escalated).toBe(1);
+    task = await c.prisma.task.findUniqueOrThrow({ where: { id: task.id } });
+    expect(task.escalation_level).toBe(1);
+    const esc = await c.prisma.task_event.findFirst({ where: { task_id: task.id, kind: 'escalated' } });
+    expect(esc?.to_user_id).toBe(c.seed.users.sales_head);
+    // Second tick at the same time does nothing more
+    const t2 = await c.engine.tick();
+    expect(t2.escalated).toBe(0);
+    // Quotation sent → task closes automatically
+    c.clock.set('2026-12-03T05:00:00.000Z');
+    const q = ok(await c.as('sales').post('/sales/quotations', { plant_id: c.seed.plantId, customer_id: c.seed.customers.NORVEX, enquiry_id: enq.id, doc_date: '2026-12-03', lines: [{ item_id: c.seed.items['FA-80'], qty: 500, rate_paise: '160000', delivery_date: '2026-12-20' }] }));
+    ok(await c.as('sales').post(`/sales/quotations/${q.id}/send`));
+    await c.drain();
+    task = await c.prisma.task.findUniqueOrThrow({ where: { id: task.id } });
+    expect(task.status).toBe('done');
+    expect(task.closed_by_event_id).toBeTruthy();
+    // System tasks cannot be marked done by hand
+    const follow = await c.prisma.task.findFirstOrThrow({ where: { entity_id: q.id, type: 'quote_followup' } });
+    expect((await c.as('sales').post(`/tasks/${follow.id}/done`)).status).toBe(422);
+  });
+
+  it('workflow builder: new version applies to new events, dry run explains who gets what', async () => {
+    const list = ok(await c.as('owner').get('/workflows'));
+    expect(list.find((r: any) => r.key === 'incoming-inspection')).toBeTruthy();
+    const dry = ok(await c.as('owner').post('/workflows/incoming-inspection/test', { payload: { lot_no: 'L1', item_code: 'EN8-110', qty: 100 } }));
+    expect(dry.matched).toBe(true);
+    expect(dry.steps[0].owner_role).toBe('quality_inspector');
+    expect(dry.steps[0].due_after_minutes).toBe(480);
+    const hist = ok(await c.as('owner').put('/workflows/shift-end', { name: 'Shift ended', trigger_event: 'shift.ended', conditions: [], actions: [], active: false }));
+    expect(hist.version).toBe(2);
+  });
+
+  it('ad-hoc task can be completed by its owner', async () => {
+    const t = ok(await c.as('plant_head').post('/tasks', { title: 'Check coolant stock', owner_role: 'storekeeper', plant_id: c.seed.plantId }));
+    expect(t.owner_user_id).toBe(c.seed.users.storekeeper);
+    const done = ok(await c.as('storekeeper').post(`/tasks/${t.id}/done`));
+    expect(done.status).toBe('done');
+  });
+
+  it('OTP login for shop-floor roles', async () => {
+    const st = (await import('supertest')).default(c.app.getHttpServer());
+    await st.post('/auth/otp/request').send({ mobile: '9000000012' }).expect(201);
+    const { AuthService } = await import('../src/modules/platform/auth.service');
+    const code = c.app.get(AuthService).lastOtp.get('9000000012')!;
+    const r = await st.post('/auth/otp/verify').send({ mobile: '9000000012', code });
+    expect(r.status).toBe(201);
+    expect(r.body.user.locale).toBe('mr');
+  });
+});

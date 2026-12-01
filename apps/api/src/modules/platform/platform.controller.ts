@@ -1,0 +1,269 @@
+import { Body, Controller, Get, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { PrismaService } from '../../common/prisma.service';
+import { Clock } from '../../common/clock';
+import { actor } from '../../common/context';
+import { z, parse, listQuery, uuid } from '../../common/zod';
+import { AuthService } from './auth.service';
+import { Permission, Public } from './guards';
+import { TaskEngine, evaluateConditions, renderTemplate } from './task-engine.service';
+import { ApprovalService } from './approval.service';
+import { renderPrint } from './customisation.service';
+import { listArgs, paged } from './list';
+import { AuditService } from './audit.service';
+import { fail } from '../../common/errors';
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Public() @Post('login')
+  async login(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
+    const b = parse(z.object({ login: z.string().min(3), password: z.string().min(1) }), body);
+    const r = await this.auth.login(b.login, b.password, req.ip, req.headers['user-agent']);
+    res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+    return r;
+  }
+
+  @Public() @Post('otp/request')
+  requestOtp(@Body() body: unknown) {
+    const b = parse(z.object({ mobile: z.string().min(10) }), body);
+    return this.auth.requestOtp(b.mobile);
+  }
+
+  @Public() @Post('otp/verify')
+  async verifyOtp(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
+    const b = parse(z.object({ mobile: z.string(), code: z.string().length(6) }), body);
+    const r = await this.auth.verifyOtp(b.mobile, b.code, req.ip, req.headers['user-agent']);
+    res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+    return r;
+  }
+
+  @Post('logout')
+  async logout(@Req() req: any, @Res({ passthrough: true }) res: any) {
+    const h: string | undefined = req.headers['authorization'];
+    const token = h?.startsWith('Bearer ') ? h.slice(7) : req.cookies?.sid;
+    if (token) await this.auth.logout(token);
+    res.clearCookie('sid');
+    return { ok: true };
+  }
+
+  @Get('me')
+  async me() {
+    const a = actor();
+    return { id: a.userId, name: a.name, realm: a.realm, roles: a.roles, permissions: [...a.permissions.entries()].map(([k, scope]) => ({ key: k, scope })) };
+  }
+}
+
+/** Role home screen (SPEC §4.4): overdue, due today, awaiting my approval, raised by me. */
+@Controller()
+export class TasksController {
+  constructor(private readonly prisma: PrismaService, private readonly engine: TaskEngine, private readonly clock: Clock, private readonly approvals: ApprovalService) {}
+
+  @Get('home')
+  async home() {
+    const a = actor();
+    const now = this.clock.now();
+    const endOfDay = new Date(new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10) + 'T18:29:59.999Z');
+    const mine = { company_id: a.companyId, status: { in: ['open', 'acknowledged'] }, owner_user_id: a.userId };
+    const isOwner = a.roles.some((r) => r.role === 'owner');
+    const order: any = isOwner ? [{ impact_amount_paise: { sort: 'desc', nulls: 'last' } }, { due_at: 'asc' }] : [{ due_at: 'asc' }];
+    const [overdue, dueToday, approvals, raised] = await Promise.all([
+      this.prisma.task.findMany({ where: { ...mine, due_at: { lt: now } }, orderBy: order, take: 100 }),
+      this.prisma.task.findMany({ where: { ...mine, due_at: { gte: now, lte: endOfDay } }, orderBy: order, take: 100 }),
+      this.prisma.task.findMany({ where: { ...mine, type: 'approval' }, orderBy: order, take: 100 }),
+      this.prisma.task.findMany({ where: { company_id: a.companyId, created_by: a.userId, status: { in: ['open', 'acknowledged'] } }, orderBy: { due_at: 'asc' }, take: 100 }),
+    ]);
+    return { overdue, dueToday, awaitingApproval: approvals, raisedByMe: raised, now };
+  }
+
+  @Get('tasks')
+  async list(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    const a = actor();
+    const lq = parse(listQuery, q);
+    const args = listArgs(lq, ['status', 'type', 'owner_role', 'owner_user_id', 'priority', 'due_at', 'created_at', 'entity_type', 'entity_id'], ['title']);
+    const where = { ...args.where, company_id: a.companyId };
+    return paged(lq, () => this.prisma.task.count({ where }), () => this.prisma.task.findMany({ ...args, where }), res);
+  }
+
+  @Get('tasks/:id')
+  async get(@Param('id') id: string) {
+    return this.prisma.task.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { events: { orderBy: { at: 'asc' } } } });
+  }
+
+  @Post('tasks')
+  async adhoc(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ title: z.string().min(3), owner_role: z.string(), plant_id: uuid.nullable().optional(), due_at: z.string().datetime().optional(), entity_type: z.string().optional(), entity_id: z.string().optional() }), body);
+    return this.prisma.tx((tx) =>
+      this.engine.createTask(tx, {
+        companyId: a.companyId, plantId: b.plant_id ?? null, type: 'ad_hoc', title: b.title, ownerRole: b.owner_role,
+        entityType: b.entity_type, entityId: b.entity_id, closesOn: [], actions: ['done'], priority: 'normal', at: this.clock.now(),
+        createdBy: a.userId, dueAt: b.due_at ? new Date(b.due_at) : undefined,
+      }),
+    );
+  }
+
+  @Post('tasks/:id/:action')
+  async action(@Param('id') id: string, @Param('action') action: string, @Body() body: any) {
+    const a = actor();
+    const t = await this.prisma.task.findFirstOrThrow({ where: { id, company_id: a.companyId } });
+    switch (action) {
+      case 'acknowledge': return this.engine.acknowledge(id, a.userId);
+      case 'reschedule': return this.engine.reschedule(id, a.userId, new Date(body?.due_at), body?.reason);
+      case 'reassign': return this.engine.reassign(id, parse(uuid, body?.user_id), body?.note);
+      case 'done': return this.engine.completeAdHoc(id, a.userId);
+      case 'approve':
+      case 'reject': {
+        const approvalId = (t.context as any)?.payload?.approval_id;
+        if (!approvalId) fail('not_approval', 'This task is not an approval');
+        const r = await this.prisma.tx((tx) => this.approvals.decide(tx, a, approvalId, action, body?.note));
+        return { result: r };
+      }
+      default: return fail('bad_action', `Unknown action ${action}`);
+    }
+  }
+}
+
+@Controller('workflows')
+export class WorkflowController {
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  @Get() @Permission('workflow_rule', 'view')
+  async list() {
+    const rows = await this.prisma.workflow_rule.findMany({ where: { company_id: actor().companyId }, orderBy: [{ key: 'asc' }, { version: 'desc' }] });
+    const latest = new Map<string, any>();
+    for (const r of rows) if (!latest.has(r.key)) latest.set(r.key, { ...r, versions: rows.filter((x) => x.key === r.key).length });
+    return [...latest.values()];
+  }
+
+  @Get(':key/history') @Permission('workflow_rule', 'view')
+  history(@Param('key') key: string) {
+    return this.prisma.workflow_rule.findMany({ where: { company_id: actor().companyId, key }, orderBy: { version: 'desc' } });
+  }
+
+  /** Saving creates a new version; changes apply to new events only. */
+  @Put(':key') @Permission('workflow_rule', 'edit')
+  async save(@Param('key') key: string, @Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ name: z.string(), trigger_event: z.string(), conditions: z.array(z.any()), actions: z.array(z.any()), active: z.boolean().default(true) }), body);
+    return this.prisma.tx(async (tx) => {
+      const last = await tx.workflow_rule.findFirst({ where: { company_id: a.companyId, key }, orderBy: { version: 'desc' } });
+      const row = await tx.workflow_rule.create({ data: { company_id: a.companyId, key, ...b, version: (last?.version ?? 0) + 1, created_by: a.userId } });
+      await this.audit.record(tx, 'workflow_rule', row.id, 'create', last, row);
+      return row;
+    });
+  }
+
+  /** "Test on a sample document": dry run showing who would get what, when. */
+  @Post(':key/test') @Permission('workflow_rule', 'view')
+  async test(@Param('key') key: string, @Body() body: any) {
+    const a = actor();
+    const rule = await this.prisma.workflow_rule.findFirstOrThrow({ where: { company_id: a.companyId, key }, orderBy: { version: 'desc' } });
+    const scope = { event: { type: rule.trigger_event, entity_type: body?.entity_type, entity_id: body?.entity_id }, payload: body?.payload ?? {} };
+    const matched = evaluateConditions(rule.conditions as any, scope);
+    const steps: any[] = [];
+    if (matched) {
+      for (const act of rule.actions as any[]) {
+        if (act.kind === 'task') {
+          const sla = await this.prisma.sla_rule.findFirst({ where: { company_id: a.companyId, task_type: act.task_type } });
+          steps.push({ kind: 'task', title: renderTemplate(act.title, scope), owner_role: act.owner_role ?? act.owner_role_path, due_after_minutes: sla?.due_after_minutes ?? 480, calendar: sla?.calendar ?? 'working', reminders_before_due: sla?.reminder_offsets ?? [], escalation: sla?.escalation_steps ?? [], closes_on: act.closes_on });
+        } else steps.push({ kind: act.kind, title: renderTemplate(act.title ?? '', scope), roles: act.roles });
+      }
+    }
+    return { matched, steps };
+  }
+}
+
+@Controller('admin')
+export class AdminController {
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  @Get('settings') @Permission('setting', 'view')
+  settings() {
+    return this.prisma.setting.findMany({ where: { company_id: actor().companyId }, orderBy: [{ key: 'asc' }, { effective_from: 'desc' }] });
+  }
+
+  @Post('settings') @Permission('setting', 'edit')
+  async addSetting(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ key: z.string(), value: z.any(), effective_from: z.string(), note: z.string().optional() }), body);
+    return this.prisma.tx(async (tx) => {
+      const row = await tx.setting.create({ data: { company_id: a.companyId, key: b.key, value: b.value, effective_from: new Date(b.effective_from), note: b.note } });
+      await this.audit.record(tx, 'setting', row.id, 'create', undefined, row);
+      return row;
+    });
+  }
+
+  @Get('fields/:entity') @Permission('field_definition', 'view')
+  fields(@Param('entity') entity: string) {
+    return this.prisma.field_definition.findMany({ where: { company_id: actor().companyId, entity_type: entity }, orderBy: { sort_order: 'asc' } });
+  }
+
+  @Post('fields') @Permission('field_definition', 'create')
+  async addField(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ entity_type: z.string(), key: z.string().regex(/^[a-z][a-z0-9_]*$/), label: z.string(), type: z.enum(['text', 'number', 'date', 'dropdown', 'lookup', 'checkbox', 'file', 'formula']), options: z.any().optional(), required: z.boolean().default(false), searchable: z.boolean().default(false) }), body);
+    return this.prisma.tx(async (tx) => {
+      const row = await tx.field_definition.create({ data: { company_id: a.companyId, ...b } });
+      await this.audit.record(tx, 'field_definition', row.id, 'create', undefined, row);
+      return row;
+    });
+  }
+
+  @Get('forms/:entity') @Permission('form_layout', 'view')
+  form(@Param('entity') entity: string) {
+    const a = actor();
+    return this.prisma.form_layout.findFirst({ where: { company_id: a.companyId, entity_type: entity, OR: [{ role_code: { in: a.roles.map((r) => r.role) } }, { role_code: null }] }, orderBy: [{ role_code: { sort: 'asc', nulls: 'last' } }, { version: 'desc' }] });
+  }
+
+  @Put('forms/:entity') @Permission('form_layout', 'edit')
+  async saveForm(@Param('entity') entity: string, @Body() body: any) {
+    const a = actor();
+    const last = await this.prisma.form_layout.findFirst({ where: { company_id: a.companyId, entity_type: entity, role_code: body?.role_code ?? null }, orderBy: { version: 'desc' } });
+    return this.prisma.form_layout.create({ data: { company_id: a.companyId, entity_type: entity, role_code: body?.role_code ?? null, layout: body?.layout ?? {}, version: (last?.version ?? 0) + 1 } });
+  }
+
+  @Get('number-series') @Permission('number_series', 'view')
+  series() {
+    return this.prisma.number_series.findMany({ where: { company_id: actor().companyId }, orderBy: { doc_type: 'asc' } });
+  }
+
+  @Get('approval-rules') @Permission('approval_rule', 'view')
+  approvalRules() {
+    return this.prisma.approval_rule.findMany({ where: { company_id: actor().companyId }, orderBy: [{ doc_type: 'asc' }, { min_paise: 'asc' }] });
+  }
+
+  @Get('sla-rules') @Permission('workflow_rule', 'view')
+  slaRules() {
+    return this.prisma.sla_rule.findMany({ where: { company_id: actor().companyId }, orderBy: { task_type: 'asc' } });
+  }
+
+  @Get('audit/:entity/:id') @Permission('audit_log', 'view')
+  auditTrail(@Param('entity') entity: string, @Param('id') id: string) {
+    return this.prisma.audit_log.findMany({ where: { entity_type: entity, entity_id: id }, orderBy: { at: 'asc' } });
+  }
+
+  @Get('views/:entity')
+  views(@Param('entity') entity: string) {
+    const a = actor();
+    return this.prisma.saved_view.findMany({ where: { company_id: a.companyId, entity_type: entity, OR: [{ user_id: a.userId }, { user_id: null }] } });
+  }
+
+  @Post('views')
+  saveView(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ entity_type: z.string(), name: z.string(), config: z.any(), shared: z.boolean().default(false) }), body);
+    return this.prisma.saved_view.create({ data: { company_id: a.companyId, user_id: b.shared ? null : a.userId, entity_type: b.entity_type, name: b.name, config: b.config } });
+  }
+
+  @Get('notifications') @Permission('notification_log', 'view')
+  notifications(@Query('to') to?: string) {
+    return this.prisma.notification_log.findMany({ where: { company_id: actor().companyId, ...(to ? { to } : {}) }, orderBy: { created_at: 'desc' }, take: 200 });
+  }
+
+  @Post('print/:docType/preview') @Permission('print_template', 'view')
+  async preview(@Param('docType') docType: string, @Body() data: any) {
+    const t = await this.prisma.print_template.findFirstOrThrow({ where: { company_id: actor().companyId, doc_type: docType, is_default: true } });
+    return { html: renderPrint(t.html, data) };
+  }
+}

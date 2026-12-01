@@ -1,0 +1,2006 @@
+// MahiSys Manufacturing ERP — database schema.
+// Conventions (SPEC §3.3, §7):
+//  * snake_case model and field names, matching the spec's entity names.
+//  * Money is integer paise (BigInt). Quantities are Decimal(18,4) with an explicit uom.
+//  * Every table carries company_id + audit columns + custom (JSONB custom fields).
+//  * Documents add doc_no, doc_date, plant_id, status, source_type, source_id, revision.
+//  * Cross-module references are plain uuid columns (modules talk via services/events,
+//    not joins). Header → line relations are real Prisma relations.
+//  * Invariants that Prisma cannot express (balanced vouchers, immutable posted vouchers,
+//    locked periods, non-negative stock) live as SQL in the migrations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Organisation ─────────────────────────────
+
+model company {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  legal_name   String
+  pan          String?
+  cin          String?
+  base_currency String  @default("INR")
+  einvoice_applicable Boolean @default(false)
+  allow_negative_stock Boolean @default(false)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+  custom       Json     @default("{}")
+}
+
+model gst_registration {
+  id         String   @id @default(uuid()) @db.Uuid
+  company_id String   @db.Uuid
+  gstin      String
+  state_code String
+  state_name String
+  legal_name String
+  address    String
+  pincode    String
+  is_default Boolean  @default(false)
+  gsp_mode   String   @default("sandbox") // sandbox | production
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  custom     Json     @default("{}")
+
+  @@unique([company_id, gstin])
+}
+
+model plant {
+  id                  String  @id @default(uuid()) @db.Uuid
+  company_id          String  @db.Uuid
+  gst_registration_id String  @db.Uuid
+  code                String
+  name                String
+  address             String?
+  working_calendar_id String? @db.Uuid
+  created_at          DateTime @default(now())
+  updated_at          DateTime @updatedAt
+  custom              Json     @default("{}")
+
+  @@unique([company_id, code])
+}
+
+model warehouse {
+  id         String  @id @default(uuid()) @db.Uuid
+  company_id String  @db.Uuid
+  plant_id   String  @db.Uuid
+  code       String
+  name       String
+  // kind: stores | wip | fg | qc_hold | rejected | at_vendor | customer_owned
+  kind       String  @default("stores")
+  party_id   String? @db.Uuid // for at_vendor / customer_owned locations
+  is_valued  Boolean @default(true) // customer-owned material is kept off valuation
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  custom     Json     @default("{}")
+
+  @@unique([company_id, code])
+}
+
+model bin {
+  id           String @id @default(uuid()) @db.Uuid
+  company_id   String @db.Uuid
+  warehouse_id String @db.Uuid
+  code         String
+  created_at   DateTime @default(now())
+
+  @@unique([warehouse_id, code])
+}
+
+model department {
+  id         String  @id @default(uuid()) @db.Uuid
+  company_id String  @db.Uuid
+  plant_id   String? @db.Uuid
+  code       String
+  name       String
+  head_role  String?
+  created_at DateTime @default(now())
+
+  @@unique([company_id, code])
+}
+
+model working_calendar {
+  id               String   @id @default(uuid()) @db.Uuid
+  company_id       String   @db.Uuid
+  name             String
+  shifts           Json     // [{code,start:'HH:MM',end:'HH:MM'}]
+  working_weekdays Int[]    // 0=Sun
+  holidays         String[] // YYYY-MM-DD
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+}
+
+model shift {
+  id         String @id @default(uuid()) @db.Uuid
+  company_id String @db.Uuid
+  plant_id   String @db.Uuid
+  code       String
+  name       String
+  start_time String // HH:MM IST
+  end_time   String
+  created_at DateTime @default(now())
+
+  @@unique([plant_id, code])
+}
+
+model work_centre {
+  id                  String  @id @default(uuid()) @db.Uuid
+  company_id          String  @db.Uuid
+  plant_id            String  @db.Uuid
+  code                String
+  name                String
+  hourly_rate_paise   BigInt  @default(0)
+  labour_rate_paise   BigInt  @default(0)
+  is_outside          Boolean @default(false)
+  available_minutes_per_day Int @default(960)
+  created_at          DateTime @default(now())
+  updated_at          DateTime @updatedAt
+  custom              Json     @default("{}")
+
+  @@unique([company_id, code])
+}
+
+model machine {
+  id             String   @id @default(uuid()) @db.Uuid
+  company_id     String   @db.Uuid
+  plant_id       String   @db.Uuid
+  work_centre_id String   @db.Uuid
+  parent_id      String?  @db.Uuid
+  code           String
+  name           String
+  status         String   @default("running") // running | idle | down | maintenance
+  run_hours      Decimal  @default(0) @db.Decimal(18, 4)
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+  custom         Json     @default("{}")
+
+  @@unique([company_id, code])
+}
+
+// ───────────────────────────── Platform: users, roles, permissions ─────────────────────────────
+
+model user {
+  id             String    @id @default(uuid()) @db.Uuid
+  company_id     String    @db.Uuid
+  name           String
+  email          String?   @unique
+  mobile         String?   @unique
+  password_hash  String?
+  totp_secret    String?
+  locale         String    @default("en")
+  realm          String    @default("staff") // staff | customer | vendor
+  party_id       String?   @db.Uuid          // portal users: their customer/vendor
+  active         Boolean   @default(true)
+  digest_time    String?   // HH:MM
+  last_login_at  DateTime?
+  created_at     DateTime  @default(now())
+  updated_at     DateTime  @updatedAt
+  custom         Json      @default("{}")
+  role_assignments role_assignment[]
+}
+
+model role {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  code        String  // owner, plant_head, sales, ...
+  name        String
+  head_role   String? // escalation fallback role code
+  is_system   Boolean @default(true)
+  created_at  DateTime @default(now())
+  permissions permission[]
+
+  @@unique([company_id, code])
+}
+
+model permission {
+  id       String @id @default(uuid()) @db.Uuid
+  role_id  String @db.Uuid
+  resource String // e.g. sales_order, voucher, '*'
+  action   String // view|create|edit|approve|cancel|delete|export|print|'*'
+  scope    String @default("company") // company|plant|warehouse|own
+  role     role   @relation(fields: [role_id], references: [id], onDelete: Cascade)
+
+  @@unique([role_id, resource, action])
+}
+
+model field_permission {
+  id         String @id @default(uuid()) @db.Uuid
+  company_id String @db.Uuid
+  role_code  String
+  resource   String
+  field      String
+  access     String // hidden | read | write
+}
+
+model role_assignment {
+  id           String  @id @default(uuid()) @db.Uuid
+  company_id   String  @db.Uuid
+  user_id      String  @db.Uuid
+  role_code    String
+  plant_id     String? @db.Uuid // null = all plants
+  warehouse_id String? @db.Uuid
+  user         user    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, role_code, plant_id])
+}
+
+model roster {
+  id             String   @id @default(uuid()) @db.Uuid
+  company_id     String   @db.Uuid
+  plant_id       String   @db.Uuid
+  role_code      String
+  shift_code     String?  // null = all shifts
+  user_id        String   @db.Uuid
+  backup_user_id String?  @db.Uuid
+  valid_from     DateTime @db.Date
+  valid_to       DateTime? @db.Date
+}
+
+model session {
+  id          String   @id
+  user_id     String   @db.Uuid
+  created_at  DateTime @default(now())
+  expires_at  DateTime
+  ip          String?
+  device      String?
+}
+
+model otp_challenge {
+  id         String   @id @default(uuid()) @db.Uuid
+  mobile     String
+  code_hash  String
+  expires_at DateTime
+  attempts   Int      @default(0)
+  consumed   Boolean  @default(false)
+  created_at DateTime @default(now())
+}
+
+model audit_log {
+  id          BigInt   @id @default(autoincrement())
+  company_id  String?  @db.Uuid
+  at          DateTime @default(now())
+  actor_id    String?  @db.Uuid
+  entity_type String
+  entity_id   String
+  action      String   // create | update | delete | post | cancel | login ...
+  old_value   Json?
+  new_value   Json?
+  ip          String?
+  device      String?
+  request_id  String?
+
+  @@index([entity_type, entity_id])
+}
+
+model setting {
+  id                 String   @id @default(uuid()) @db.Uuid
+  company_id         String   @db.Uuid
+  key                String   // e.g. gst.einvoice.turnover_threshold_paise
+  value              Json
+  effective_from     DateTime @db.Date
+  effective_to       DateTime? @db.Date
+  needs_verification Boolean  @default(false)
+  note               String?
+  created_at         DateTime @default(now())
+
+  @@index([company_id, key, effective_from])
+}
+
+model tax_rate {
+  id             String   @id @default(uuid()) @db.Uuid
+  company_id     String   @db.Uuid
+  code           String   // GST18
+  gst_percent    Decimal  @db.Decimal(7, 4)
+  cess_percent   Decimal  @default(0) @db.Decimal(7, 4)
+  effective_from DateTime @db.Date
+  effective_to   DateTime? @db.Date
+  needs_verification Boolean @default(true)
+}
+
+// ───────────────────────────── Customisation engine ─────────────────────────────
+
+model field_definition {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  entity_type String
+  key         String
+  label       String
+  type        String  // text|number|date|dropdown|lookup|checkbox|file|formula
+  options     Json?   // dropdown values, lookup target, formula expression
+  required    Boolean @default(false)
+  searchable  Boolean @default(false)
+  sort_order  Int     @default(0)
+  active      Boolean @default(true)
+  created_at  DateTime @default(now())
+
+  @@unique([company_id, entity_type, key])
+}
+
+model form_layout {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  entity_type String
+  role_code   String? // null = default layout
+  layout      Json    // sections → columns → fields, rules
+  version     Int     @default(1)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+}
+
+model number_series {
+  id            String  @id @default(uuid()) @db.Uuid
+  company_id    String  @db.Uuid
+  doc_type      String
+  plant_id      String? @db.Uuid
+  prefix        String
+  separator     String  @default("-")
+  padding       Int     @default(4)
+  include_fy    Boolean @default(false)
+  reset_rule    String  @default("never") // never | fiscal_year
+  current_fy    String?
+  current_value Int     @default(0)
+  gap_free      Boolean @default(false)
+
+  @@unique([company_id, doc_type, plant_id])
+}
+
+model print_template {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  doc_type    String
+  name        String
+  html        String
+  is_default  Boolean @default(false)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+}
+
+model saved_view {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  user_id     String? @db.Uuid // null = shared
+  entity_type String
+  name        String
+  config      Json    // columns, filters, sort
+  created_at  DateTime @default(now())
+}
+
+model report_definition {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  name        String
+  dataset     String
+  config      Json
+  schedule    Json?
+  created_at  DateTime @default(now())
+}
+
+model approval_rule {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  doc_type    String
+  plant_id    String? @db.Uuid
+  category    String?
+  min_paise   BigInt  @default(0)
+  max_paise   BigInt?
+  approver_roles String[] // ordered
+  active      Boolean @default(true)
+}
+
+model approval_request {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  entity_type String
+  entity_id   String   @db.Uuid
+  level       Int      @default(1)
+  approver_roles String[]
+  status      String   @default("pending") // pending | approved | rejected
+  decided_by  String?  @db.Uuid
+  decided_at  DateTime?
+  note        String?
+  created_at  DateTime @default(now())
+}
+
+model file {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  entity_type String?
+  entity_id   String?  @db.Uuid
+  name        String
+  mime        String
+  size        Int
+  storage_key String
+  created_at  DateTime @default(now())
+  created_by  String?  @db.Uuid
+}
+
+model import_job {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  kind        String
+  status      String   @default("queued")
+  total_rows  Int      @default(0)
+  ok_rows     Int      @default(0)
+  errors      Json     @default("[]")
+  created_at  DateTime @default(now())
+  created_by  String?  @db.Uuid
+}
+
+// ───────────────────────────── Events, tasks, notifications ─────────────────────────────
+
+model outbox_event {
+  id           String    @id @default(uuid()) @db.Uuid
+  type         String
+  occurred_at  DateTime  @default(now())
+  company_id   String    @db.Uuid
+  plant_id     String?   @db.Uuid
+  actor_id     String?   @db.Uuid
+  entity_type  String
+  entity_id    String
+  payload      Json      @default("{}")
+  dispatched_at DateTime?
+  attempts     Int       @default(0)
+  last_error   String?
+
+  @@index([dispatched_at, occurred_at])
+}
+
+model event_consumption {
+  event_id   String   @db.Uuid
+  consumer   String
+  at         DateTime @default(now())
+
+  @@id([event_id, consumer])
+}
+
+model task {
+  id                  String    @id @default(uuid()) @db.Uuid
+  company_id          String    @db.Uuid
+  plant_id            String?   @db.Uuid
+  type                String
+  title               String
+  entity_type         String?
+  entity_id           String?
+  owner_role          String
+  owner_user_id       String?   @db.Uuid
+  backup_user_id      String?   @db.Uuid
+  status              String    @default("open") // open|acknowledged|done|cancelled
+  priority            String    @default("normal") // low|normal|high|critical
+  created_at          DateTime  @default(now())
+  created_by          String?   @db.Uuid
+  due_at              DateTime
+  done_at             DateTime?
+  closed_by_event_id  String?   @db.Uuid
+  source_event_id     String?   @db.Uuid
+  closes_on           String[]  // event types that auto-close this task
+  impact_amount_paise BigInt?
+  impact_date         DateTime?
+  escalation_level    Int       @default(0)
+  rule_id             String?   @db.Uuid
+  next_reminder_at    DateTime?
+  next_escalation_at  DateTime?
+  actions             String[]  // one-tap actions allowed
+  context             Json      @default("{}")
+  events              task_event[]
+
+  @@unique([source_event_id, rule_id, type])
+  @@index([company_id, status, due_at])
+  @@index([entity_type, entity_id])
+}
+
+model task_event {
+  id         String   @id @default(uuid()) @db.Uuid
+  task_id    String   @db.Uuid
+  kind       String   // created|reminded|escalated|reassigned|acknowledged|rescheduled|closed
+  at         DateTime @default(now())
+  channel    String?
+  to_user_id String?  @db.Uuid
+  note       String?
+  task       task     @relation(fields: [task_id], references: [id], onDelete: Cascade)
+}
+
+model sla_rule {
+  id                String   @id @default(uuid()) @db.Uuid
+  company_id        String   @db.Uuid
+  task_type         String
+  plant_id          String?  @db.Uuid
+  due_after_minutes Int
+  calendar          String   @default("working") // working | clock
+  reminder_offsets  Int[]    // minutes before due
+  overdue_repeat_minutes Int @default(240)
+  escalation_steps  Json     // [{after_minutes, to_role}]
+  channels          String[]
+  quiet_hours       Boolean  @default(true)
+  critical          Boolean  @default(false)
+}
+
+model workflow_rule {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  key           String   // stable key for versioning
+  name          String
+  trigger_event String
+  conditions    Json     @default("[]")
+  actions       Json     @default("[]")
+  active        Boolean  @default(true)
+  version       Int      @default(1)
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+
+  @@unique([company_id, key, version])
+}
+
+model notification_log {
+  id           String    @id @default(uuid()) @db.Uuid
+  company_id   String    @db.Uuid
+  channel      String
+  to           String
+  template     String
+  payload      Json
+  status       String    @default("queued") // queued|held|sent|failed
+  provider_ref String?
+  sent_at      DateTime?
+  error        String?
+  dedupe_key   String?   @unique
+  created_at   DateTime  @default(now())
+}
+
+// ───────────────────────────── Masters ─────────────────────────────
+
+model uom {
+  id         String @id @default(uuid()) @db.Uuid
+  company_id String @db.Uuid
+  code       String // NOS, KGS, MTR
+  name       String
+  decimals   Int    @default(0)
+
+  @@unique([company_id, code])
+}
+
+model item_category {
+  id         String  @id @default(uuid()) @db.Uuid
+  company_id String  @db.Uuid
+  code       String
+  name       String
+  inventory_account_key String @default("inventory_raw")
+
+  @@unique([company_id, code])
+}
+
+model item {
+  id                  String   @id @default(uuid()) @db.Uuid
+  company_id          String   @db.Uuid
+  code                String
+  name                String
+  // raw | bought_out | semi_finished | finished | consumable | tool | service
+  type                String
+  category_id         String?  @db.Uuid
+  uom                 String
+  uom_conversions     Json     @default("[]")
+  hsn                 String?
+  gst_percent         Decimal  @default(18) @db.Decimal(7, 4)
+  valuation_method    String   @default("weighted_average") // weighted_average | fifo
+  inspection_required Boolean  @default(false)
+  reorder_level       Decimal  @default(0) @db.Decimal(18, 4)
+  min_qty             Decimal  @default(0) @db.Decimal(18, 4)
+  max_qty             Decimal  @default(0) @db.Decimal(18, 4)
+  safety_stock        Decimal  @default(0) @db.Decimal(18, 4)
+  lead_time_days      Int      @default(0)
+  lot_sizing          Json     @default("{\"kind\":\"lot_for_lot\"}")
+  make_or_buy         String   @default("buy") // make | buy | jobwork
+  production_mode     String   @default("make_to_order")
+  tracking            String   @default("lot") // none | lot | serial | heat
+  shelf_life_days     Int?
+  standard_cost_paise BigInt   @default(0)
+  rejection_limit_percent Decimal @default(2) @db.Decimal(7, 4)
+  last_purchase_rate_paise BigInt @default(0)
+  active              Boolean  @default(true)
+  created_at          DateTime @default(now())
+  created_by          String?  @db.Uuid
+  updated_at          DateTime @updatedAt
+  updated_by          String?  @db.Uuid
+  custom              Json     @default("{}")
+
+  @@unique([company_id, code])
+}
+
+model bom {
+  id          String     @id @default(uuid()) @db.Uuid
+  company_id  String     @db.Uuid
+  item_id     String     @db.Uuid
+  revision    Int        @default(1)
+  kind        String     @default("bom") // bom | formula
+  base_qty    Decimal    @default(1) @db.Decimal(18, 4)
+  yield_percent Decimal  @default(100) @db.Decimal(7, 4)
+  status      String     @default("draft") // draft | released | obsolete
+  created_at  DateTime   @default(now())
+  updated_at  DateTime   @updatedAt
+  lines       bom_line[]
+
+  @@unique([item_id, revision])
+}
+
+model bom_line {
+  id             String  @id @default(uuid()) @db.Uuid
+  bom_id         String  @db.Uuid
+  child_item_id  String  @db.Uuid
+  qty            Decimal @db.Decimal(18, 4)
+  uom            String
+  scrap_percent  Decimal @default(0) @db.Decimal(7, 4)
+  line_kind      String  @default("made") // made | bought | jobwork | phantom | by_product
+  operation_seq  Int?
+  alternates     String[] @db.Uuid
+  bom            bom     @relation(fields: [bom_id], references: [id], onDelete: Cascade)
+}
+
+model routing {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  item_id     String   @db.Uuid
+  revision    Int      @default(1)
+  status      String   @default("released")
+  created_at  DateTime @default(now())
+  operations  routing_operation[]
+
+  @@unique([item_id, revision])
+}
+
+model routing_operation {
+  id                 String  @id @default(uuid()) @db.Uuid
+  routing_id         String  @db.Uuid
+  seq                Int
+  name               String
+  work_centre_id     String  @db.Uuid
+  setup_minutes      Decimal @default(0) @db.Decimal(18, 4)
+  cycle_minutes      Decimal @default(0) @db.Decimal(18, 4)
+  is_outside         Boolean @default(false)
+  jobwork_vendor_id  String? @db.Uuid
+  jobwork_rate_paise BigInt  @default(0)
+  inspection_plan_id String? @db.Uuid
+  is_inspection_point Boolean @default(false)
+  routing            routing @relation(fields: [routing_id], references: [id], onDelete: Cascade)
+}
+
+model drawing {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  item_id     String  @db.Uuid
+  number      String
+  title       String
+  created_at  DateTime @default(now())
+  revisions   drawing_revision[]
+
+  @@unique([company_id, number])
+}
+
+model drawing_revision {
+  id          String    @id @default(uuid()) @db.Uuid
+  drawing_id  String    @db.Uuid
+  revision    String    // A, B, C
+  status      String    @default("draft") // draft | released | superseded
+  file_id     String?   @db.Uuid
+  released_at DateTime?
+  ecn_id      String?   @db.Uuid
+  created_at  DateTime  @default(now())
+  drawing     drawing   @relation(fields: [drawing_id], references: [id], onDelete: Cascade)
+
+  @@unique([drawing_id, revision])
+}
+
+model ecn {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  doc_no        String
+  doc_date      DateTime @db.Date
+  item_id       String   @db.Uuid
+  description   String
+  from_revision String?
+  to_revision   String
+  status        String   @default("draft") // draft | pending_approval | approved | implemented | rejected
+  wip_decision  String   @default("use_up") // use_up | rework | scrap
+  impact        Json     @default("{}")
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+  custom        Json     @default("{}")
+
+  @@unique([company_id, doc_no])
+}
+
+model customer {
+  id                  String   @id @default(uuid()) @db.Uuid
+  company_id          String   @db.Uuid
+  code                String
+  name                String
+  gstin               String?
+  state_code          String
+  billing_address     String?
+  shipping_address    String?
+  pincode             String?
+  credit_limit_paise  BigInt   @default(0)
+  credit_days         Int      @default(30)
+  margin_floor_percent Decimal? @db.Decimal(7, 4)
+  whatsapp            String?
+  email               String?
+  ledger_account_id   String?  @db.Uuid
+  created_at          DateTime @default(now())
+  updated_at          DateTime @updatedAt
+  custom              Json     @default("{}")
+  contacts            customer_contact[]
+
+  @@unique([company_id, code])
+}
+
+model customer_contact {
+  id          String   @id @default(uuid()) @db.Uuid
+  customer_id String   @db.Uuid
+  name        String
+  mobile      String?
+  email       String?
+  role        String?
+  customer    customer @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+}
+
+model customer_item_map {
+  id              String @id @default(uuid()) @db.Uuid
+  company_id      String @db.Uuid
+  customer_id     String @db.Uuid
+  item_id         String @db.Uuid
+  customer_part_no String
+
+  @@unique([customer_id, item_id])
+}
+
+model vendor {
+  id                String   @id @default(uuid()) @db.Uuid
+  company_id        String   @db.Uuid
+  code              String
+  name              String
+  gstin             String?
+  state_code        String
+  address           String?
+  msme_category     String?  // micro | small | medium | null
+  udyam_no          String?
+  has_written_payment_agreement Boolean @default(false)
+  agreed_credit_days Int     @default(30)
+  tds_section       String?
+  pan               String?
+  whatsapp          String?
+  email             String?
+  rating_score      Decimal? @db.Decimal(7, 2)
+  on_time_percent   Decimal? @db.Decimal(7, 2)
+  quality_ppm       Int?
+  ledger_account_id String?  @db.Uuid
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+  custom            Json     @default("{}")
+
+  @@unique([company_id, code])
+}
+
+model transporter {
+  id         String @id @default(uuid()) @db.Uuid
+  company_id String @db.Uuid
+  code       String
+  name       String
+  gstin      String?
+  whatsapp   String?
+
+  @@unique([company_id, code])
+}
+
+model price_list {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  party_type  String   // customer | vendor
+  party_id    String   @db.Uuid
+  item_id     String   @db.Uuid
+  rate_paise  BigInt
+  valid_from  DateTime @db.Date
+  valid_to    DateTime? @db.Date
+  is_rate_contract Boolean @default(false)
+}
+
+model tool {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  code          String
+  name          String
+  kind          String   // tool | die | mould | fixture | gauge
+  life_limit    Int
+  life_unit     String   // strokes | shots | pieces
+  used_life     Int      @default(0)
+  warn_percent  Int      @default(90)
+  status        String   @default("active")
+  created_at    DateTime @default(now())
+
+  @@unique([company_id, code])
+}
+
+model employee_ref {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  code        String
+  name        String
+  user_id     String? @db.Uuid
+  skills      String[]
+  hourly_cost_paise BigInt @default(0)
+  hrms_ref    String?
+
+  @@unique([company_id, code])
+}
+
+// ───────────────────────────── Accounts ─────────────────────────────
+
+model fiscal_year {
+  id         String   @id @default(uuid()) @db.Uuid
+  company_id String   @db.Uuid
+  code       String   // 2026-27
+  start_date DateTime @db.Date
+  end_date   DateTime @db.Date
+  closed     Boolean  @default(false)
+
+  @@unique([company_id, code])
+}
+
+model accounting_period {
+  id         String   @id @default(uuid()) @db.Uuid
+  company_id String   @db.Uuid
+  start_date DateTime @db.Date
+  end_date   DateTime @db.Date
+  locked     Boolean  @default(false)
+  locked_by  String?  @db.Uuid
+  locked_at  DateTime?
+}
+
+model account_group {
+  id         String  @id @default(uuid()) @db.Uuid
+  company_id String  @db.Uuid
+  code       String
+  name       String
+  nature     String  // asset | liability | equity | income | expense
+  parent_id  String? @db.Uuid
+  is_gross_profit Boolean @default(false) // trading (direct) income/expense for gross profit
+  sort_order Int     @default(0)
+
+  @@unique([company_id, code])
+}
+
+model ledger_account {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  code        String
+  name        String
+  group_id    String  @db.Uuid
+  key         String? // logical posting key (inventory_raw, grni, ...) for system accounts
+  party_type  String? // customer | vendor (party ledgers under control accounts)
+  party_id    String? @db.Uuid
+  is_control  Boolean @default(false)
+  is_bank     Boolean @default(false)
+  created_at  DateTime @default(now())
+
+  @@unique([company_id, code])
+}
+
+model cost_centre {
+  id         String @id @default(uuid()) @db.Uuid
+  company_id String @db.Uuid
+  code       String
+  name       String
+
+  @@unique([company_id, code])
+}
+
+model voucher {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  plant_id     String?  @db.Uuid
+  doc_no       String
+  doc_date     DateTime @db.Date
+  // journal|sales|purchase|receipt|payment|contra|debit_note|credit_note
+  voucher_type String
+  narration    String?
+  status       String   @default("posted") // posted | reversed
+  source_type  String?
+  source_id    String?
+  posting_event String?
+  reversal_of  String?  @db.Uuid
+  idempotency_key String? @unique
+  created_at   DateTime @default(now())
+  created_by   String?  @db.Uuid
+  lines        voucher_line[]
+
+  @@unique([company_id, doc_no])
+  @@index([source_type, source_id])
+}
+
+model voucher_line {
+  id             String   @id @default(uuid()) @db.Uuid
+  voucher_id     String   @db.Uuid
+  company_id     String   @db.Uuid
+  doc_date       DateTime @db.Date
+  account_id     String   @db.Uuid
+  debit_paise    BigInt   @default(0)
+  credit_paise   BigInt   @default(0)
+  party_type     String?
+  party_id       String?  @db.Uuid
+  cost_centre_id String?  @db.Uuid
+  source_type    String?
+  source_id      String?
+  narration      String?
+  voucher        voucher  @relation(fields: [voucher_id], references: [id])
+
+  @@index([account_id, doc_date])
+  @@index([party_id])
+}
+
+model posting_rule {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  account_key String  // logical key from @mahisys/domain posting
+  category_code String? // item category override
+  plant_id    String? @db.Uuid
+  account_id  String  @db.Uuid
+}
+
+model bank_account {
+  id                String @id @default(uuid()) @db.Uuid
+  company_id        String @db.Uuid
+  ledger_account_id String @db.Uuid
+  bank_name         String
+  account_no_masked String
+  ifsc              String
+}
+
+model bank_statement_line {
+  id              String   @id @default(uuid()) @db.Uuid
+  company_id      String   @db.Uuid
+  bank_account_id String   @db.Uuid
+  txn_date        DateTime @db.Date
+  description     String
+  reference       String?
+  debit_paise     BigInt   @default(0)
+  credit_paise    BigInt   @default(0)
+  matched_voucher_line_id String? @db.Uuid
+  imported_at     DateTime @default(now())
+}
+
+// ───────────────────────────── Stores ─────────────────────────────
+
+model lot {
+  id          String    @id @default(uuid()) @db.Uuid
+  company_id  String    @db.Uuid
+  item_id     String    @db.Uuid
+  lot_no      String
+  heat_no     String?
+  serial_no   String?
+  mfg_date    DateTime? @db.Date
+  expiry_date DateTime? @db.Date
+  // qc_status: not_required | hold | accepted | rejected | deviation
+  qc_status   String    @default("not_required")
+  source_type String?
+  source_id   String?
+  parent_lot_ids String[] @db.Uuid // genealogy: consumed lots
+  created_at  DateTime  @default(now())
+
+  @@unique([company_id, item_id, lot_no])
+}
+
+model stock_ledger_entry {
+  id           BigInt   @id @default(autoincrement())
+  company_id   String   @db.Uuid
+  posting_at   DateTime @default(now())
+  doc_date     DateTime @db.Date
+  item_id      String   @db.Uuid
+  warehouse_id String   @db.Uuid
+  bin_id       String?  @db.Uuid
+  lot_id       String?  @db.Uuid
+  heat_no      String?
+  qty_in       Decimal  @default(0) @db.Decimal(18, 4)
+  qty_out      Decimal  @default(0) @db.Decimal(18, 4)
+  rate_paise   BigInt   @default(0)
+  value_in_paise  BigInt @default(0)
+  value_out_paise BigInt @default(0)
+  // running balances per item+warehouse after this entry (derived, written by StockService)
+  balance_qty  Decimal  @default(0) @db.Decimal(18, 4)
+  balance_value_paise BigInt @default(0)
+  ref_type     String
+  ref_id       String
+  ref_line_id  String?
+  idempotency_key String? @unique
+  created_by   String?  @db.Uuid
+
+  @@index([item_id, warehouse_id, id])
+  @@index([lot_id])
+  @@index([ref_type, ref_id])
+}
+
+// Cache only — rebuilt from stock_ledger_entry (SPEC §2.5).
+model stock_balance_cache {
+  item_id      String  @db.Uuid
+  warehouse_id String  @db.Uuid
+  lot_id       String  @db.Uuid // zero-uuid when untracked
+  company_id   String  @db.Uuid
+  qty          Decimal @db.Decimal(18, 4)
+  value_paise  BigInt
+  updated_at   DateTime @updatedAt
+
+  @@id([item_id, warehouse_id, lot_id])
+}
+
+model gate_entry {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  plant_id     String   @db.Uuid
+  doc_no       String
+  doc_date     DateTime @db.Date
+  direction    String   // in | out
+  vehicle_no   String
+  driver_name  String?
+  party_type   String?
+  party_id     String?  @db.Uuid
+  against_type String?  // purchase_order | jobwork_challan | invoice
+  against_id   String?  @db.Uuid
+  party_doc_no String?
+  weight_kg    Decimal? @db.Decimal(18, 4)
+  status       String   @default("at_gate") // at_gate | unloaded | closed
+  in_at        DateTime @default(now())
+  out_at       DateTime?
+  created_by   String?  @db.Uuid
+  custom       Json     @default("{}")
+
+  @@unique([company_id, doc_no])
+}
+
+model grn {
+  id            String     @id @default(uuid()) @db.Uuid
+  company_id    String     @db.Uuid
+  plant_id      String     @db.Uuid
+  doc_no        String
+  doc_date      DateTime   @db.Date
+  vendor_id     String     @db.Uuid
+  warehouse_id  String     @db.Uuid
+  gate_entry_id String?    @db.Uuid
+  vendor_invoice_no String?
+  status        String     @default("draft") // draft | saved | inspected | closed
+  source_type   String?
+  source_id     String?
+  revision      Int        @default(1)
+  created_at    DateTime   @default(now())
+  created_by    String?    @db.Uuid
+  updated_at    DateTime   @updatedAt
+  custom        Json       @default("{}")
+  lines         grn_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model grn_line {
+  id            String  @id @default(uuid()) @db.Uuid
+  grn_id        String  @db.Uuid
+  po_line_id    String? @db.Uuid
+  item_id       String  @db.Uuid
+  ordered_qty   Decimal @default(0) @db.Decimal(18, 4)
+  received_qty  Decimal @db.Decimal(18, 4)
+  accepted_qty  Decimal @default(0) @db.Decimal(18, 4)
+  rejected_qty  Decimal @default(0) @db.Decimal(18, 4)
+  uom           String
+  rate_paise    BigInt
+  lot_id        String? @db.Uuid
+  heat_no       String?
+  qc_status     String  @default("not_required")
+  grn           grn     @relation(fields: [grn_id], references: [id], onDelete: Cascade)
+}
+
+model material_issue {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  plant_id      String   @db.Uuid
+  doc_no        String
+  doc_date      DateTime @db.Date
+  work_order_id String?  @db.Uuid
+  warehouse_id  String   @db.Uuid
+  status        String   @default("issued")
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+  lines         material_issue_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model material_issue_line {
+  id        String  @id @default(uuid()) @db.Uuid
+  issue_id  String  @db.Uuid
+  item_id   String  @db.Uuid
+  lot_id    String? @db.Uuid
+  qty       Decimal @db.Decimal(18, 4)
+  value_paise BigInt @default(0)
+  issue     material_issue @relation(fields: [issue_id], references: [id], onDelete: Cascade)
+}
+
+model stock_transfer {
+  id                 String   @id @default(uuid()) @db.Uuid
+  company_id         String   @db.Uuid
+  doc_no             String
+  doc_date           DateTime @db.Date
+  from_warehouse_id  String   @db.Uuid
+  to_warehouse_id    String   @db.Uuid
+  item_id            String   @db.Uuid
+  lot_id             String?  @db.Uuid
+  qty                Decimal  @db.Decimal(18, 4)
+  status             String   @default("done")
+  created_at         DateTime @default(now())
+  created_by         String?  @db.Uuid
+
+  @@unique([company_id, doc_no])
+}
+
+model cycle_count {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  doc_no       String
+  doc_date     DateTime @db.Date
+  warehouse_id String   @db.Uuid
+  status       String   @default("scheduled") // scheduled | counted | approved
+  created_at   DateTime @default(now())
+  lines        cycle_count_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model cycle_count_line {
+  id             String  @id @default(uuid()) @db.Uuid
+  cycle_count_id String  @db.Uuid
+  item_id        String  @db.Uuid
+  lot_id         String? @db.Uuid
+  book_qty       Decimal @db.Decimal(18, 4)
+  counted_qty    Decimal? @db.Decimal(18, 4)
+  cycle_count    cycle_count @relation(fields: [cycle_count_id], references: [id], onDelete: Cascade)
+}
+
+model stock_reservation {
+  id          String  @id @default(uuid()) @db.Uuid
+  company_id  String  @db.Uuid
+  item_id     String  @db.Uuid
+  warehouse_id String @db.Uuid
+  lot_id      String? @db.Uuid
+  qty         Decimal @db.Decimal(18, 4)
+  ref_type    String
+  ref_id      String  @db.Uuid
+  status      String  @default("active")
+}
+
+// ───────────────────────────── Purchase ─────────────────────────────
+
+model indent {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  plant_id    String   @db.Uuid
+  doc_no      String
+  doc_date    DateTime @db.Date
+  origin      String   @default("manual") // manual | mrp | reorder
+  status      String   @default("draft")  // draft | pending_approval | approved | ordered | rejected
+  required_by DateTime? @db.Date
+  value_paise BigInt   @default(0)
+  source_type String?
+  source_id   String?
+  created_at  DateTime @default(now())
+  created_by  String?  @db.Uuid
+  custom      Json     @default("{}")
+  lines       indent_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model indent_line {
+  id          String  @id @default(uuid()) @db.Uuid
+  indent_id   String  @db.Uuid
+  item_id     String  @db.Uuid
+  qty         Decimal @db.Decimal(18, 4)
+  uom         String
+  est_rate_paise BigInt @default(0)
+  ordered_qty Decimal @default(0) @db.Decimal(18, 4)
+  indent      indent  @relation(fields: [indent_id], references: [id], onDelete: Cascade)
+}
+
+model rfq {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  doc_no      String
+  doc_date    DateTime @db.Date
+  indent_id   String?  @db.Uuid
+  deadline    DateTime
+  status      String   @default("open")
+  lines       Json     // [{item_id, qty, uom}]
+  vendor_ids  String[] @db.Uuid
+  created_at  DateTime @default(now())
+
+  @@unique([company_id, doc_no])
+}
+
+model vendor_quote {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  rfq_id      String   @db.Uuid
+  vendor_id   String   @db.Uuid
+  item_id     String   @db.Uuid
+  rate_paise  BigInt
+  lead_time_days Int
+  freight_paise BigInt @default(0)
+  received_at DateTime @default(now())
+}
+
+model purchase_order {
+  id            String    @id @default(uuid()) @db.Uuid
+  company_id    String    @db.Uuid
+  plant_id      String    @db.Uuid
+  doc_no        String
+  doc_date      DateTime  @db.Date
+  vendor_id     String    @db.Uuid
+  status        String    @default("draft") // draft|pending_approval|approved|sent|acknowledged|partially_received|received|closed|cancelled
+  revision      Int       @default(1)
+  payment_terms String?
+  committed_date DateTime? @db.Date
+  acknowledged_at DateTime?
+  total_paise   BigInt    @default(0)
+  source_type   String?
+  source_id     String?
+  created_at    DateTime  @default(now())
+  created_by    String?   @db.Uuid
+  updated_at    DateTime  @updatedAt
+  custom        Json      @default("{}")
+  lines         po_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model po_line {
+  id            String   @id @default(uuid()) @db.Uuid
+  po_id         String   @db.Uuid
+  item_id       String   @db.Uuid
+  qty           Decimal  @db.Decimal(18, 4)
+  uom           String
+  rate_paise    BigInt
+  gst_percent   Decimal  @db.Decimal(7, 4)
+  due_date      DateTime @db.Date
+  received_qty  Decimal  @default(0) @db.Decimal(18, 4)
+  indent_line_id String? @db.Uuid
+  po            purchase_order @relation(fields: [po_id], references: [id], onDelete: Cascade)
+}
+
+model vendor_bill {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  plant_id      String   @db.Uuid
+  doc_no        String
+  doc_date      DateTime @db.Date
+  vendor_id     String   @db.Uuid
+  vendor_invoice_no String
+  vendor_invoice_date DateTime @db.Date
+  acceptance_date DateTime @db.Date
+  po_id         String?  @db.Uuid
+  taxable_paise BigInt
+  cgst_paise    BigInt   @default(0)
+  sgst_paise    BigInt   @default(0)
+  igst_paise    BigInt   @default(0)
+  tds_paise     BigInt   @default(0)
+  total_paise   BigInt
+  due_date      DateTime @db.Date
+  match_status  String   @default("pending") // matched | mismatch | pending
+  match_result  Json     @default("{}")
+  status        String   @default("booked") // booked | on_hold | paid | partially_paid
+  paid_paise    BigInt   @default(0)
+  kind          String   @default("purchase") // purchase | jobwork | freight
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+  custom        Json     @default("{}")
+  lines         vendor_bill_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model vendor_bill_line {
+  id          String  @id @default(uuid()) @db.Uuid
+  bill_id     String  @db.Uuid
+  po_line_id  String? @db.Uuid
+  grn_line_id String? @db.Uuid
+  item_id     String  @db.Uuid
+  qty         Decimal @db.Decimal(18, 4)
+  rate_paise  BigInt
+  gst_percent Decimal @db.Decimal(7, 4)
+  bill        vendor_bill @relation(fields: [bill_id], references: [id], onDelete: Cascade)
+}
+
+model payment {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  doc_no       String
+  doc_date     DateTime @db.Date
+  direction    String   // out (vendor) | in (customer receipt)
+  party_type   String
+  party_id     String   @db.Uuid
+  bank_ledger_id String @db.Uuid
+  amount_paise BigInt
+  tds_paise    BigInt   @default(0)
+  reference    String?
+  allocations  Json     @default("[]") // [{doc_type, doc_id, amount_paise}]
+  created_at   DateTime @default(now())
+  created_by   String?  @db.Uuid
+
+  @@unique([company_id, doc_no])
+}
+
+// ───────────────────────────── Sales ─────────────────────────────
+
+model enquiry {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  plant_id     String   @db.Uuid
+  doc_no       String
+  doc_date     DateTime @db.Date
+  customer_id  String   @db.Uuid
+  channel      String   @default("manual") // manual | email | whatsapp
+  status       String   @default("open")   // open | quoted | won | lost
+  required_by  DateTime? @db.Date
+  owner_user_id String? @db.Uuid
+  created_at   DateTime @default(now())
+  created_by   String?  @db.Uuid
+  custom       Json     @default("{}")
+  lines        enquiry_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model enquiry_line {
+  id          String  @id @default(uuid()) @db.Uuid
+  enquiry_id  String  @db.Uuid
+  item_id     String? @db.Uuid
+  description String
+  qty         Decimal @db.Decimal(18, 4)
+  uom         String
+  needs_feasibility Boolean @default(false)
+  enquiry     enquiry @relation(fields: [enquiry_id], references: [id], onDelete: Cascade)
+}
+
+model cost_sheet {
+  id              String   @id @default(uuid()) @db.Uuid
+  company_id      String   @db.Uuid
+  enquiry_line_id String?  @db.Uuid
+  item_id         String   @db.Uuid
+  version         Int      @default(1)
+  quantity        Decimal  @db.Decimal(18, 4)
+  input           Json     // computeCostSheet input
+  result          Json     // computeCostSheet output (paise as strings)
+  unit_price_paise BigInt
+  margin_percent  Decimal  @db.Decimal(7, 4)
+  margin_below_floor Boolean @default(false)
+  status          String   @default("draft") // draft | pending_approval | approved
+  created_at      DateTime @default(now())
+  created_by      String?  @db.Uuid
+}
+
+model quotation {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  plant_id      String   @db.Uuid
+  doc_no        String
+  doc_date      DateTime @db.Date
+  revision      Int      @default(1)
+  customer_id   String   @db.Uuid
+  enquiry_id    String?  @db.Uuid
+  valid_until   DateTime @db.Date
+  payment_terms String?
+  status        String   @default("draft") // draft|held|sent|won|lost|revised
+  total_paise   BigInt   @default(0)
+  sent_at       DateTime?
+  source_type   String?
+  source_id     String?
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+  custom        Json     @default("{}")
+  lines         quotation_line[]
+
+  @@unique([company_id, doc_no, revision])
+}
+
+model quotation_line {
+  id            String   @id @default(uuid()) @db.Uuid
+  quotation_id  String   @db.Uuid
+  item_id       String   @db.Uuid
+  qty           Decimal  @db.Decimal(18, 4)
+  uom           String
+  rate_paise    BigInt
+  gst_percent   Decimal  @db.Decimal(7, 4)
+  delivery_date DateTime @db.Date
+  cost_sheet_id String?  @db.Uuid
+  quotation     quotation @relation(fields: [quotation_id], references: [id], onDelete: Cascade)
+}
+
+model customer_po {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  customer_id  String   @db.Uuid
+  quotation_id String?  @db.Uuid
+  po_no        String
+  po_date      DateTime @db.Date
+  payment_terms String?
+  lines        Json     // [{item_id, qty, rate_paise, gst_percent, delivery_date}]
+  comparison   Json     @default("[]")
+  status       String   @default("captured") // captured | mismatch | matched | accepted
+  file_id      String?  @db.Uuid
+  created_at   DateTime @default(now())
+}
+
+model sales_order {
+  id              String   @id @default(uuid()) @db.Uuid
+  company_id      String   @db.Uuid
+  plant_id        String   @db.Uuid
+  doc_no          String
+  doc_date        DateTime @db.Date
+  customer_id     String   @db.Uuid
+  customer_po_id  String?  @db.Uuid
+  quotation_id    String?  @db.Uuid
+  status          String   @default("draft") // draft|credit_hold|margin_hold|accepted|in_production|ready|partially_dispatched|dispatched|closed|cancelled
+  production_mode String   @default("make_to_order")
+  payment_terms   String?
+  total_paise     BigInt   @default(0)
+  promised_date   DateTime? @db.Date
+  at_risk         Boolean  @default(false)
+  source_type     String?
+  source_id       String?
+  revision        Int      @default(1)
+  created_at      DateTime @default(now())
+  created_by      String?  @db.Uuid
+  updated_at      DateTime @updatedAt
+  custom          Json     @default("{}")
+  lines           sales_order_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model sales_order_line {
+  id              String   @id @default(uuid()) @db.Uuid
+  sales_order_id  String   @db.Uuid
+  item_id         String   @db.Uuid
+  qty             Decimal  @db.Decimal(18, 4)
+  uom             String
+  rate_paise      BigInt
+  gst_percent     Decimal  @db.Decimal(7, 4)
+  delivery_date   DateTime @db.Date
+  dispatched_qty  Decimal  @default(0) @db.Decimal(18, 4)
+  sales_order     sales_order @relation(fields: [sales_order_id], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────────── Planning ─────────────────────────────
+
+model mrp_run {
+  id           String    @id @default(uuid()) @db.Uuid
+  company_id   String    @db.Uuid
+  plant_id     String    @db.Uuid
+  kind         String    @default("regenerative")
+  trigger      String    // order_accepted | nightly | manual
+  status       String    @default("running") // running | completed | failed
+  progress     Int       @default(0)
+  result       Json      @default("{}")
+  started_at   DateTime  @default(now())
+  completed_at DateTime?
+}
+
+model planned_order {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  mrp_run_id  String   @db.Uuid
+  item_id     String   @db.Uuid
+  kind        String   // work_order | purchase_indent | jobwork_order
+  qty         Decimal  @db.Decimal(18, 4)
+  start_date  DateTime @db.Date
+  due_date    DateTime @db.Date
+  pegged_to   String[]
+  status      String   @default("planned") // planned | firmed | converted
+  converted_type String?
+  converted_id  String? @db.Uuid
+}
+
+model schedule_slot {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  machine_id    String   @db.Uuid
+  kind          String   @default("job") // job | pm | breakdown
+  job_card_id   String?  @db.Uuid
+  ref_id        String?  @db.Uuid
+  start_at      DateTime
+  end_at        DateTime
+  created_at    DateTime @default(now())
+}
+
+// ───────────────────────────── Production ─────────────────────────────
+
+model work_order {
+  id             String   @id @default(uuid()) @db.Uuid
+  company_id     String   @db.Uuid
+  plant_id       String   @db.Uuid
+  doc_no         String
+  doc_date       DateTime @db.Date
+  item_id        String   @db.Uuid
+  qty            Decimal  @db.Decimal(18, 4)
+  uom            String
+  good_qty       Decimal  @default(0) @db.Decimal(18, 4)
+  rejected_qty   Decimal  @default(0) @db.Decimal(18, 4)
+  bom_id         String?  @db.Uuid
+  routing_id     String?  @db.Uuid
+  sales_order_id String?  @db.Uuid
+  sales_order_line_id String? @db.Uuid
+  planned_start  DateTime? @db.Date
+  planned_end    DateTime? @db.Date
+  status         String   @default("draft") // draft | released | in_progress | completed | closed | cancelled
+  fg_lot_id      String?  @db.Uuid
+  standard_cost_paise BigInt @default(0)
+  actual_cost    Json     @default("{}")
+  source_type    String?
+  source_id      String?
+  revision       Int      @default(1)
+  created_at     DateTime @default(now())
+  created_by     String?  @db.Uuid
+  updated_at     DateTime @updatedAt
+  custom         Json     @default("{}")
+  materials      work_order_material[]
+  job_cards      job_card[]
+
+  @@unique([company_id, doc_no])
+}
+
+model work_order_material {
+  id            String  @id @default(uuid()) @db.Uuid
+  work_order_id String  @db.Uuid
+  item_id       String  @db.Uuid
+  required_qty  Decimal @db.Decimal(18, 4)
+  issued_qty    Decimal @default(0) @db.Decimal(18, 4)
+  uom           String
+  work_order    work_order @relation(fields: [work_order_id], references: [id], onDelete: Cascade)
+}
+
+model job_card {
+  id               String   @id @default(uuid()) @db.Uuid
+  company_id       String   @db.Uuid
+  plant_id         String   @db.Uuid
+  doc_no           String
+  work_order_id    String   @db.Uuid
+  seq              Int
+  operation_name   String
+  work_centre_id   String   @db.Uuid
+  machine_id       String?  @db.Uuid
+  is_outside       Boolean  @default(false)
+  is_inspection_point Boolean @default(false)
+  planned_qty      Decimal  @db.Decimal(18, 4)
+  good_qty         Decimal  @default(0) @db.Decimal(18, 4)
+  rework_qty       Decimal  @default(0) @db.Decimal(18, 4)
+  reject_qty       Decimal  @default(0) @db.Decimal(18, 4)
+  setup_minutes    Decimal  @default(0) @db.Decimal(18, 4)
+  cycle_minutes    Decimal  @default(0) @db.Decimal(18, 4)
+  planned_start    DateTime?
+  planned_end      DateTime?
+  actual_start     DateTime?
+  actual_end       DateTime?
+  status           String   @default("pending") // pending | ready | running | paused | completed | at_vendor
+  drawing_revision_id String? @db.Uuid
+  qr_token         String   @unique
+  created_at       DateTime @default(now())
+  work_order       work_order @relation(fields: [work_order_id], references: [id], onDelete: Cascade)
+
+  @@unique([company_id, doc_no])
+}
+
+model production_entry {
+  id              String   @id @default(uuid()) @db.Uuid
+  company_id      String   @db.Uuid
+  job_card_id     String   @db.Uuid
+  operator_id     String?  @db.Uuid
+  machine_id      String?  @db.Uuid
+  start_at        DateTime
+  end_at          DateTime
+  good_qty        Decimal  @db.Decimal(18, 4)
+  rework_qty      Decimal  @default(0) @db.Decimal(18, 4)
+  reject_qty      Decimal  @default(0) @db.Decimal(18, 4)
+  reject_reason   String?
+  client_entry_id String?  @unique // offline-queue idempotency
+  created_at      DateTime @default(now())
+}
+
+model downtime_entry {
+  id          String    @id @default(uuid()) @db.Uuid
+  company_id  String    @db.Uuid
+  machine_id  String    @db.Uuid
+  job_card_id String?   @db.Uuid
+  reason_code String    // breakdown | no_material | no_operator | setup | power | other
+  start_at    DateTime
+  end_at      DateTime?
+  note        String?
+  client_entry_id String? @unique
+  created_by  String?   @db.Uuid
+}
+
+model shift_handover {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  plant_id    String   @db.Uuid
+  shift_code  String
+  date        DateTime @db.Date
+  notes       String
+  created_by  String?  @db.Uuid
+  created_at  DateTime @default(now())
+}
+
+// ───────────────────────────── Job work ─────────────────────────────
+
+model jobwork_challan {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  plant_id      String   @db.Uuid
+  doc_no        String
+  doc_date      DateTime @db.Date
+  vendor_id     String   @db.Uuid
+  job_card_id   String?  @db.Uuid
+  process       String
+  expected_return DateTime @db.Date
+  goods_kind    String   @default("inputs") // inputs | capital_goods
+  status        String   @default("draft") // draft | sent | partially_received | received | closed
+  rate_per_unit_paise BigInt @default(0)
+  eway_bill_no  String?
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+  custom        Json     @default("{}")
+  lines         jobwork_challan_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model jobwork_challan_line {
+  id              String  @id @default(uuid()) @db.Uuid
+  challan_id      String  @db.Uuid
+  item_id         String  @db.Uuid
+  lot_id          String? @db.Uuid
+  qty_sent        Decimal @db.Decimal(18, 4)
+  qty_received    Decimal @default(0) @db.Decimal(18, 4)
+  process_loss    Decimal @default(0) @db.Decimal(18, 4)
+  scrap_returned  Decimal @default(0) @db.Decimal(18, 4)
+  value_paise     BigInt  @default(0)
+  challan         jobwork_challan @relation(fields: [challan_id], references: [id], onDelete: Cascade)
+}
+
+model jobwork_receipt {
+  id             String   @id @default(uuid()) @db.Uuid
+  company_id     String   @db.Uuid
+  doc_no         String
+  doc_date       DateTime @db.Date
+  challan_id     String   @db.Uuid
+  challan_line_id String  @db.Uuid
+  qty_received   Decimal  @db.Decimal(18, 4)
+  process_loss   Decimal  @default(0) @db.Decimal(18, 4)
+  scrap_returned Decimal  @default(0) @db.Decimal(18, 4)
+  created_at     DateTime @default(now())
+
+  @@unique([company_id, doc_no])
+}
+
+// ───────────────────────────── Quality ─────────────────────────────
+
+model inspection_plan {
+  id         String @id @default(uuid()) @db.Uuid
+  company_id String @db.Uuid
+  item_id    String @db.Uuid
+  stage      String // incoming | in_process | final
+  sampling   Json   @default("{}")
+  chars      inspection_plan_char[]
+}
+
+model inspection_plan_char {
+  id         String  @id @default(uuid()) @db.Uuid
+  plan_id    String  @db.Uuid
+  parameter  String
+  nominal    Decimal @db.Decimal(18, 4)
+  lower_tol  Decimal @db.Decimal(18, 4)
+  upper_tol  Decimal @db.Decimal(18, 4)
+  unit       String
+  method     String?
+  gauge_type String?
+  plan       inspection_plan @relation(fields: [plan_id], references: [id], onDelete: Cascade)
+}
+
+model inspection_record {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  plant_id    String   @db.Uuid
+  doc_no      String
+  doc_date    DateTime @db.Date
+  stage       String
+  item_id     String   @db.Uuid
+  lot_id      String?  @db.Uuid
+  ref_type    String   // grn_line | job_card | work_order
+  ref_id      String   @db.Uuid
+  qty         Decimal  @db.Decimal(18, 4)
+  accepted_qty Decimal @default(0) @db.Decimal(18, 4)
+  rejected_qty Decimal @default(0) @db.Decimal(18, 4)
+  result      String   @default("pending") // pending | accepted | rejected | deviation
+  inspector_id String? @db.Uuid
+  created_at  DateTime @default(now())
+  readings    inspection_reading[]
+
+  @@unique([company_id, doc_no])
+}
+
+model inspection_reading {
+  id            String  @id @default(uuid()) @db.Uuid
+  record_id     String  @db.Uuid
+  char_id       String? @db.Uuid
+  parameter     String
+  value         Decimal @db.Decimal(18, 4)
+  pass          Boolean
+  instrument_id String? @db.Uuid
+  record        inspection_record @relation(fields: [record_id], references: [id], onDelete: Cascade)
+}
+
+model ncr {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  plant_id      String   @db.Uuid
+  doc_no        String
+  doc_date      DateTime @db.Date
+  item_id       String   @db.Uuid
+  lot_id        String?  @db.Uuid
+  source_type   String
+  source_id     String
+  vendor_id     String?  @db.Uuid
+  qty           Decimal  @db.Decimal(18, 4)
+  defect        String
+  cost_paise    BigInt   @default(0)
+  disposition   String?  // rework | scrap | return_to_vendor | use_as_is
+  status        String   @default("open") // open | pending_approval | dispositioned | closed
+  created_at    DateTime @default(now())
+  created_by    String?  @db.Uuid
+
+  @@unique([company_id, doc_no])
+}
+
+model capa {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  doc_no      String
+  ncr_id      String?  @db.Uuid
+  complaint_id String? @db.Uuid
+  root_cause  String?
+  action      String?
+  owner_user_id String? @db.Uuid
+  due_date    DateTime? @db.Date
+  effectiveness_due DateTime? @db.Date
+  status      String   @default("open")
+  created_at  DateTime @default(now())
+
+  @@unique([company_id, doc_no])
+}
+
+model customer_complaint {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  doc_no      String
+  doc_date    DateTime @db.Date
+  customer_id String   @db.Uuid
+  item_id     String?  @db.Uuid
+  invoice_id  String?  @db.Uuid
+  description String
+  status      String   @default("open")
+  created_at  DateTime @default(now())
+
+  @@unique([company_id, doc_no])
+}
+
+model instrument {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  code         String
+  name         String
+  calibration_due DateTime @db.Date
+  status       String   @default("active")
+
+  @@unique([company_id, code])
+}
+
+model calibration_record {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  instrument_id String   @db.Uuid
+  calibrated_on DateTime @db.Date
+  next_due      DateTime @db.Date
+  certificate_file_id String? @db.Uuid
+  result        String
+}
+
+// ───────────────────────────── Maintenance ─────────────────────────────
+
+model pm_schedule {
+  id           String   @id @default(uuid()) @db.Uuid
+  company_id   String   @db.Uuid
+  machine_id   String   @db.Uuid
+  name         String
+  basis        String   // calendar | run_hours
+  interval_days Int?
+  interval_hours Int?
+  last_done_at DateTime?
+  last_done_hours Decimal? @db.Decimal(18, 4)
+  next_due     DateTime? @db.Date
+  duration_minutes Int  @default(120)
+  checklist    Json     @default("[]")
+}
+
+model breakdown_ticket {
+  id          String    @id @default(uuid()) @db.Uuid
+  company_id  String    @db.Uuid
+  plant_id    String    @db.Uuid
+  doc_no      String
+  machine_id  String    @db.Uuid
+  reported_by String?   @db.Uuid
+  reported_at DateTime  @default(now())
+  attended_at DateTime?
+  closed_at   DateTime?
+  symptom     String
+  cause       String?
+  photo_file_id String? @db.Uuid
+  status      String    @default("open") // open | attended | closed
+  spares      Json      @default("[]")
+  downtime_entry_id String? @db.Uuid
+
+  @@unique([company_id, doc_no])
+}
+
+// ───────────────────────────── Dispatch, invoice, e-invoice ─────────────────────────────
+
+model invoice {
+  id              String   @id @default(uuid()) @db.Uuid
+  company_id      String   @db.Uuid
+  plant_id        String   @db.Uuid
+  gst_registration_id String @db.Uuid
+  doc_no          String
+  doc_date        DateTime @db.Date
+  doc_type        String   @default("INV") // INV | CRN | DBN
+  customer_id     String   @db.Uuid
+  sales_order_id  String?  @db.Uuid
+  place_of_supply String
+  taxable_paise   BigInt
+  cgst_paise      BigInt   @default(0)
+  sgst_paise      BigInt   @default(0)
+  igst_paise      BigInt   @default(0)
+  round_off_paise BigInt   @default(0)
+  total_paise     BigInt
+  due_date        DateTime @db.Date
+  received_paise  BigInt   @default(0)
+  status          String   @default("saved") // saved | cancelled
+  einvoice_status String   @default("not_applicable")
+  transport       Json     @default("{}")
+  source_type     String?
+  source_id       String?
+  created_at      DateTime @default(now())
+  created_by      String?  @db.Uuid
+  custom          Json     @default("{}")
+  lines           invoice_line[]
+
+  @@unique([company_id, doc_no])
+}
+
+model invoice_line {
+  id            String  @id @default(uuid()) @db.Uuid
+  invoice_id    String  @db.Uuid
+  item_id       String  @db.Uuid
+  description   String
+  hsn           String
+  qty           Decimal @db.Decimal(18, 4)
+  uom           String
+  rate_paise    BigInt
+  discount_paise BigInt @default(0)
+  taxable_paise BigInt
+  gst_percent   Decimal @db.Decimal(7, 4)
+  cgst_paise    BigInt  @default(0)
+  sgst_paise    BigInt  @default(0)
+  igst_paise    BigInt  @default(0)
+  lot_id        String? @db.Uuid
+  cost_paise    BigInt  @default(0)
+  invoice       invoice @relation(fields: [invoice_id], references: [id], onDelete: Cascade)
+}
+
+model einvoice {
+  id             String    @id @default(uuid()) @db.Uuid
+  company_id     String    @db.Uuid
+  doc_type       String
+  doc_id         String    @unique @db.Uuid
+  doc_no         String
+  payload        Json
+  irn            String?   @unique
+  ack_no         String?
+  ack_dt         DateTime?
+  signed_invoice String?
+  signed_qr      String?
+  status         String    @default("pending") // not_applicable|pending|generated|rejected|cancelled|failed_retrying
+  error_code     String?
+  error_message  String?
+  attempts       Int       @default(0)
+  next_retry_at  DateTime?
+  cancelled_at   DateTime?
+  cancel_reason  String?
+  steps          Json      @default("[]") // [{step, at, ok, note}]
+  created_at     DateTime  @default(now())
+  updated_at     DateTime  @updatedAt
+}
+
+model eway_bill {
+  id           String    @id @default(uuid()) @db.Uuid
+  company_id   String    @db.Uuid
+  ref_type     String    // invoice | jobwork_challan
+  ref_id       String    @db.Uuid
+  ewb_no       String?
+  ewb_date     DateTime?
+  valid_until  DateTime?
+  distance_km  Int
+  vehicle_no   String?
+  transporter_id String? @db.Uuid
+  status       String    @default("pending") // pending | generated | cancelled | expired
+  created_at   DateTime  @default(now())
+}
+
+model gsp_request_log {
+  id          BigInt   @id @default(autoincrement())
+  company_id  String   @db.Uuid
+  at          DateTime @default(now())
+  operation   String
+  request     Json
+  response    Json?
+  ok          Boolean
+  duration_ms Int
+  error       String?
+}
+
+model proof_of_delivery {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  invoice_id  String   @db.Uuid
+  received_at DateTime?
+  file_id     String?  @db.Uuid
+  status      String   @default("pending")
+}
+
+// ───────────────────────────── Compliance & read models ─────────────────────────────
+
+model statutory_calendar_item {
+  id            String   @id @default(uuid()) @db.Uuid
+  company_id    String   @db.Uuid
+  name          String
+  category      String   // gst | tds | pf | esi | pt | licence | other
+  due_date      DateTime @db.Date
+  owner_role    String
+  status        String   @default("open")
+  proof_file_id String?  @db.Uuid
+  needs_verification Boolean @default(true)
+}
+
+model licence {
+  id          String   @id @default(uuid()) @db.Uuid
+  company_id  String   @db.Uuid
+  name        String
+  number      String?
+  expiry_date DateTime @db.Date
+  owner_role  String
+  file_id     String?  @db.Uuid
+}
+
+// Dashboard read model, updated by event subscribers (SPEC §8.15).
+model dashboard_metric {
+  company_id String   @db.Uuid
+  key        String
+  value      Json
+  updated_at DateTime @updatedAt
+
+  @@id([company_id, key])
+}
