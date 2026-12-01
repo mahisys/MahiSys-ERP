@@ -169,6 +169,20 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(inv.inventory.ok).toBe(true);
   });
 
+  it('daily jobs run: PM due slot + task, compliance reminders, invariants ok', async () => {
+    const { runDailyJobs } = await import('../src/daily-jobs');
+    c.clock.set('2026-12-04T00:30:00.000Z'); // GSTR-1 due 11 Dec → 7 days left; PM due 4 Dec
+    const out: any = await runDailyJobs(c.app);
+    const r = out[c.seed.companyId];
+    expect(r.invariants_ok).toBe(true);
+    expect(r.pm).toBe(1);
+    expect(r.statutory).toBeGreaterThanOrEqual(1);
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { type: 'preventive_maintenance', status: 'open' } })).toBe(1);
+    expect(await c.prisma.task.count({ where: { type: 'compliance_due', status: 'open' } })).toBeGreaterThanOrEqual(1);
+    expect(await c.prisma.schedule_slot.count({ where: { kind: 'pm' } })).toBe(1);
+  });
+
   it('portal users see only their own records', async () => {
     const { AuthService } = await import('../src/modules/platform/auth.service');
     const u = await c.prisma.user.create({ data: { company_id: c.seed.companyId, name: 'Norvex buyer', email: 'buyer@norvex.example', password_hash: await AuthService.hash('portal123'), realm: 'customer', party_id: c.seed.customers.NORVEX } });
