@@ -238,5 +238,12 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(orders.status).toBe(200);
     expect(orders.body.every((o: any) => o.customer_id === c.seed.customers.NORVEX)).toBe(true);
     expect((await st.get('/sales/orders').set('Authorization', `Bearer ${tok}`)).status).toBe(403);
+    const stmt = await st.get('/portal/statement').set('Authorization', `Bearer ${tok}`);
+    expect(stmt.body.rows.length).toBeGreaterThan(0);
+    expect(stmt.body.closing_paise).toBe(stmt.body.rows[stmt.body.rows.length - 1].balance_paise);
+    const cmp = await st.post('/portal/complaints').set('Authorization', `Bearer ${tok}`).send({ description: 'Paint peeling on 3 gear blanks' });
+    expect(cmp.status).toBe(201);
+    expect(cmp.body.customer_id).toBe(c.seed.customers.NORVEX);
+    expect((await st.get('/portal/vendor-summary').set('Authorization', `Bearer ${tok}`)).status).toBe(422);
   });
 });

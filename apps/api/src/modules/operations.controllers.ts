@@ -2,7 +2,10 @@
  * HTTP controllers for the business modules. Each endpoint declares its permission
  * (enforced server-side by PermissionGuard) and delegates to the module service.
  */
-import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Inject, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { StorageAdapter } from '@mahisys/integrations';
+import { STORAGE } from './files/files.controller';
 import { PrismaService } from '../common/prisma.service';
 import { actor, assertPlantScope, can } from '../common/context';
 import { z, parse, uuid, dateStr, paise, listQuery } from '../common/zod';
@@ -961,7 +964,81 @@ export class WebhookController {
 @Controller('portal')
 @Realm('customer', 'vendor')
 export class PortalController {
-  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly rfqSvc: RfqService) {}
+  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly rfqSvc: RfqService, private readonly capa: CapaService, private readonly quality: QualityService, @Inject(STORAGE) private readonly storage: StorageAdapter, private readonly bus: EventBus) {}
+
+  private customer() {
+    const a = actor();
+    if (a.realm !== 'customer') fail('forbidden', 'Customer portal only');
+    return a;
+  }
+
+  private vendor() {
+    const a = actor();
+    if (a.realm !== 'vendor') fail('forbidden', 'Vendor portal only');
+    return a;
+  }
+
+  /** Customer statement: invoices and credit notes with running balance, plus receipts. */
+  @Get('statement')
+  async statement() {
+    const a = this.customer();
+    const docs = await this.prisma.invoice.findMany({ where: { company_id: a.companyId, customer_id: a.partyId!, status: 'saved' }, orderBy: { doc_date: 'asc' } });
+    const receipts = await this.prisma.payment.findMany({ where: { company_id: a.companyId, party_type: 'customer', party_id: a.partyId! }, orderBy: { doc_date: 'asc' } });
+    let bal = 0n;
+    const rows = [
+      ...docs.map((d) => ({ date: d.doc_date, doc: d.doc_no, kind: d.doc_type, debit_paise: d.doc_type === 'CRN' ? 0n : d.total_paise, credit_paise: d.doc_type === 'CRN' ? d.total_paise : 0n, due_date: d.due_date })),
+      ...receipts.map((r) => ({ date: r.doc_date, doc: r.doc_no, kind: 'RECEIPT', debit_paise: 0n, credit_paise: r.amount_paise + r.tds_paise, due_date: null })),
+    ].sort((x, y) => +x.date - +y.date).map((r) => { bal += r.debit_paise - r.credit_paise; return { ...r, balance_paise: bal }; });
+    return { rows, closing_paise: bal };
+  }
+
+  /** Test certificates for lots shipped to this customer. */
+  @Get('test-certificates')
+  async certificates() {
+    const a = this.customer();
+    const lines = await this.prisma.invoice_line.findMany({ where: { invoice: { company_id: a.companyId, customer_id: a.partyId!, doc_type: 'INV', status: 'saved' }, lot_id: { not: null } }, include: { invoice: { select: { doc_no: true } } } });
+    return Promise.all(lines.map(async (l) => ({ invoice: l.invoice.doc_no, ...(await this.quality.testCertificate(l.lot_id!)) })));
+  }
+
+  @Post('complaints')
+  async complain(@Body() body: unknown) {
+    const a = this.customer();
+    const b = parse(z.object({ invoice_id: uuid.optional(), item_id: uuid.optional(), description: z.string().min(5).max(2000) }), body);
+    return this.prisma.tx((tx) => this.capa.logComplaint(tx, a.companyId, { ...b, customer_id: a.partyId!, doc_date: istDate(new Date()) }));
+  }
+
+  /** Vendor: open challans, bills with payment status, and the delivery schedule of open PO lines. */
+  @Get('vendor-summary')
+  async vendorSummary() {
+    const a = this.vendor();
+    const [challans, bills, lines] = await Promise.all([
+      this.prisma.jobwork_challan.findMany({ where: { company_id: a.companyId, vendor_id: a.partyId!, status: { in: ['sent', 'partially_received'] } }, include: { lines: true } }),
+      this.prisma.vendor_bill.findMany({ where: { company_id: a.companyId, vendor_id: a.partyId! }, orderBy: { doc_date: 'desc' }, take: 50 }),
+      this.prisma.po_line.findMany({ where: { po: { company_id: a.companyId, vendor_id: a.partyId!, status: { in: ['sent', 'acknowledged', 'partially_received'] } } }, include: { po: { select: { doc_no: true } } }, orderBy: { due_date: 'asc' } }),
+    ]);
+    return {
+      challans: challans.map((c) => ({ doc_no: c.doc_no, process: c.process, expected_return: c.expected_return, qty_open: c.lines.reduce((s, l) => s + Number(l.qty_sent) - Number(l.qty_received) - Number(l.process_loss) - Number(l.scrap_returned), 0) })),
+      bills: bills.map((b) => ({ doc_no: b.doc_no, your_invoice: b.vendor_invoice_no, kind: b.kind, total_paise: b.total_paise, paid_paise: b.paid_paise, status: b.status, due_date: b.due_date })),
+      schedule: lines.map((l) => ({ po: l.po.doc_no, item_id: l.item_id, open_qty: Number(l.qty) - Number(l.received_qty), due_date: l.due_date })),
+    };
+  }
+
+  /** Vendor uploads their invoice (PDF) against a PO for the accountant to book. */
+  @Post('orders/:id/invoice-file')
+  async invoiceFile(@Param('id') id: string, @Body() body: unknown) {
+    const a = this.vendor();
+    const po = await this.prisma.purchase_order.findFirstOrThrow({ where: { id, company_id: a.companyId, vendor_id: a.partyId! } });
+    const b = parse(z.object({ name: z.string().min(1).max(200), data_base64: z.string().min(1).max(20_000_000) }), body);
+    const buf = Buffer.from(b.data_base64, 'base64');
+    if (buf.subarray(0, 4).toString() !== '%PDF') fail('file_type', 'Upload the invoice as a PDF');
+    if (buf.length > 15 * 1024 * 1024) fail('file_size', 'File is larger than 15 MB');
+    const fileId = randomUUID();
+    const key = `${a.companyId}/${fileId.slice(0, 2)}/${fileId}`;
+    await this.storage.put(key, buf, 'application/pdf');
+    const f = await this.prisma.file.create({ data: { id: fileId, company_id: a.companyId, entity_type: 'purchase_order', entity_id: po.id, name: b.name.replace(/[^\w.\- ]/g, '_'), mime: 'application/pdf', size: buf.length, storage_key: key, created_by: a.userId } });
+    await this.prisma.tx((tx) => this.bus.emit(tx, { type: 'vendor_invoice.uploaded', companyId: a.companyId, plantId: po.plant_id, entityType: 'purchase_order', entityId: po.id, payload: { po_no: po.doc_no, file_id: f.id } }));
+    return { file_id: f.id, po: po.doc_no, size: buf.length };
+  }
 
   @Get('orders')
   async orders() {

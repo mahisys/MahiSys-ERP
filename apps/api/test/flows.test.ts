@@ -128,6 +128,14 @@ describe('end-to-end flows on seed data', () => {
     expect(cmp[0].reason).toMatch(/^Recommend /);
     const po = ok(await c.as('purchase').post(`/purchase/rfqs/${rfq.id}/award`, { vendor_id: cmp[0].recommended_vendor_id, plant_id: s.plantId }));
     expect(po.source_type).toBe('rfq');
+    const vs = await st.get('/portal/vendor-summary').set('Authorization', `Bearer ${tok}`);
+    expect(vs.status).toBe(200);
+    if (po.vendor_id === s.vendors.MIVON) {
+      await approveAll(po.id);
+      const up = await st.post(`/portal/orders/${po.id}/invoice-file`).set('Authorization', `Bearer ${tok}`).send({ name: 'MHT-221.pdf', data_base64: Buffer.from('%PDF-1.4 invoice').toString('base64') });
+      expect(up.status).toBe(201);
+    }
+    expect((await st.post(`/portal/orders/${po.id}/invoice-file`).set('Authorization', `Bearer ${tok}`).send({ name: 'x.pdf', data_base64: Buffer.from('not a pdf').toString('base64') })).status).toBeGreaterThanOrEqual(400);
     await c.drain();
     expect(await c.prisma.task.count({ where: { entity_id: rfq.id, type: 'rfq_deadline', status: 'open' } })).toBe(0);
   });
