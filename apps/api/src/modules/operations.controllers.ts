@@ -322,6 +322,25 @@ export class QualityController {
     return this.prisma.tx((tx) => this.quality.disposition(tx, id, b.disposition));
   }
 
+  /** Calibration record moves the instrument's due date; a failed calibration takes it out of use. */
+  @Post('instruments/:iid/calibrations') @Permission('instrument', 'edit')
+  async calibrate(@Param('iid') iid: string, @Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ calibrated_on: dateStr, next_due: dateStr, result: z.enum(['pass', 'fail']), certificate_file_id: uuid.optional() }), body);
+    if (b.next_due <= b.calibrated_on) fail('next_due', 'Next due date must be after the calibration date', 'next_due');
+    return this.prisma.tx(async (tx) => {
+      const ins = await tx.instrument.findFirstOrThrow({ where: { id: iid, company_id: a.companyId } });
+      const rec = await tx.calibration_record.create({ data: { company_id: a.companyId, instrument_id: ins.id, calibrated_on: d(b.calibrated_on), next_due: d(b.next_due), result: b.result, certificate_file_id: b.certificate_file_id } });
+      await tx.instrument.update({ where: { id: ins.id }, data: b.result === 'pass' ? { calibration_due: d(b.next_due), status: 'active' } : { status: 'out_of_service' } });
+      return rec;
+    });
+  }
+
+  @Get('instruments') @Permission('instrument', 'view')
+  instruments() {
+    return this.prisma.instrument.findMany({ where: { company_id: actor().companyId }, orderBy: { calibration_due: 'asc' } });
+  }
+
   @Get('test-certificate/:lotId') @Permission('inspection', 'view')
   tc(@Param('lotId') lotId: string) {
     return this.quality.testCertificate(lotId);
@@ -533,6 +552,19 @@ export class ProductionController {
   @Get('oee/:machineId') @Permission('work_order', 'view')
   oee(@Param('machineId') machineId: string, @Query('date') date?: string) {
     return this.production.oee(actor().companyId, machineId, date ?? istDate(this.clock.now()));
+  }
+
+  @Post('handovers') @Permission('job_card', 'edit')
+  async handover(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ plant_id: uuid, shift_code: z.string(), date: dateStr, notes: z.string().min(3) }), body);
+    assertPlantScope(a, b.plant_id);
+    return this.prisma.shift_handover.create({ data: { company_id: a.companyId, plant_id: b.plant_id, shift_code: b.shift_code, date: d(b.date), notes: b.notes, created_by: a.userId } });
+  }
+
+  @Get('handovers') @Permission('job_card', 'view')
+  handovers(@Query('plant_id') plantId: string) {
+    return this.prisma.shift_handover.findMany({ where: { company_id: actor().companyId, plant_id: plantId }, orderBy: { created_at: 'desc' }, take: 30 });
   }
 
   /** Supervisor live board / shop-floor display: machines with current job and status. */

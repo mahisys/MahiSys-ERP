@@ -181,6 +181,16 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(await c.prisma.task.count({ where: { type: 'preventive_maintenance', status: 'open' } })).toBe(1);
     expect(await c.prisma.task.count({ where: { type: 'compliance_due', status: 'open' } })).toBeGreaterThanOrEqual(1);
     expect(await c.prisma.schedule_slot.count({ where: { kind: 'pm' } })).toBe(1);
+    expect(c.whatsapp.sent.some((m) => m.template === 'morning_digest' && m.to === '9000000001')).toBe(true);
+  });
+
+  it('calibration record moves the due date; failed calibration blocks use', async () => {
+    const ht = await c.prisma.instrument.findFirstOrThrow({ where: { code: 'HT-01' } });
+    expect((await c.as('quality_head').post(`/quality/instruments/${ht.id}/calibrations`, { calibrated_on: '2026-12-01', next_due: '2026-11-01', result: 'pass' })).status).toBe(422);
+    ok(await c.as('quality_head').post(`/quality/instruments/${ht.id}/calibrations`, { calibrated_on: '2026-12-01', next_due: '2027-06-01', result: 'pass' }));
+    expect((await c.prisma.instrument.findUniqueOrThrow({ where: { id: ht.id } })).calibration_due.toISOString().slice(0, 10)).toBe('2027-06-01');
+    ok(await c.as('quality_head').post(`/quality/instruments/${ht.id}/calibrations`, { calibrated_on: '2026-12-02', next_due: '2027-06-02', result: 'fail' }));
+    expect((await c.prisma.instrument.findUniqueOrThrow({ where: { id: ht.id } })).status).toBe('out_of_service');
   });
 
   it('portal users see only their own records', async () => {

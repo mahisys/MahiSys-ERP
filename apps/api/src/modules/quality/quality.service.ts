@@ -64,6 +64,7 @@ export class QualityService implements OnModuleInit {
     for (const r of i.readings ?? []) {
       if (r.instrument_id) {
         const ins = await tx.instrument.findUniqueOrThrow({ where: { id: r.instrument_id } });
+        if (ins.status !== 'active') fail('instrument_out_of_service', `Instrument ${ins.code} is out of service`, 'instrument_id');
         if (ins.calibration_due < docDate) fail('calibration_overdue', `Instrument ${ins.code} is past its calibration date and cannot be used`, 'instrument_id');
       }
       if (r.char_id) {

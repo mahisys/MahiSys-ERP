@@ -10,6 +10,8 @@ import { EventBus } from './modules/platform/events.service';
 import { Clock } from './common/clock';
 import { ReportService } from './modules/reports/report.service';
 import { RosterService } from './modules/platform/roster.service';
+import { DashboardService } from './modules/dashboard/dashboard.service';
+import { formatINR } from '@mahisys/domain';
 
 /**
  * Once-a-day jobs per company (SPEC §6.5, §8.12, §8.10, §9.2, §14): MSME and customer payment
@@ -40,6 +42,21 @@ export async function runDailyJobs(app: INestApplicationContext) {
         }
       });
       await prisma.tx((tx) => app.get(NotificationService).flushDigest(tx, company.id));
+      // Morning digest to the Owner on WhatsApp (SPEC §8.15): money, delivery, exceptions by impact.
+      await prisma.tx((tx) => app.get(DashboardService).refresh(tx, company.id));
+      const dash = await app.get(DashboardService).get(company.id, '');
+      const m: any = dash.metrics;
+      const summary = [
+        `Order book ${formatINR(BigInt(m.order_book?.paise ?? 0), { compact: true })} (${m.order_book?.open_orders ?? 0} orders, ${m.order_book?.at_risk ?? 0} at risk)`,
+        `Receivables overdue ${formatINR(BigInt(m.receivables_overdue?.paise ?? 0), { compact: true })} (${m.receivables_overdue?.invoices ?? 0} invoices)`,
+        `Approvals pending ${m.pending_approvals?.count ?? 0}; machines down ${m.machines?.down ?? 0}`,
+        ...dash.attention.slice(0, 4).map((t: any) => `• ${t.title}`),
+      ].join('\n');
+      await prisma.tx(async (tx) => {
+        for (const uid of await app.get(RosterService).usersInRole(tx, company.id, 'owner', null)) {
+          await app.get(NotificationService).notify(tx, { companyId: company.id, userId: uid, channels: ['whatsapp'], template: 'morning_digest', params: { title: 'Good morning', lines: summary }, critical: true, dedupeKey: `digest:owner:${clock.now().toISOString().slice(0, 10)}` });
+        }
+      });
       // Scheduled reports (SPEC §5): summary to each role holder on WhatsApp / email.
       let reports = 0;
       for (const def of await prisma.report_definition.findMany({ where: { company_id: company.id, NOT: { schedule: { equals: null as any } } } })) {
