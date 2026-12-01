@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { AppShell, Modal, Button } from '@mahisys/ui';
@@ -44,7 +44,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         </Link>
       )}
     >
-      {children}
+      <Suspense fallback={null}>{children}</Suspense>
       <Modal
         open={account}
         title={name ?? 'Account'}

@@ -179,7 +179,7 @@ td.wrap{white-space:normal}
 .qty.on{border:2px solid #1800AD}
 .qty b{font-family:'Space Grotesk';font-size:26px}
 .seg{display:flex;gap:8px}
-.seg button{flex:1;min-height:44px;border:1px solid #E4E8F3;border-radius:10px;background:#fff;font-weight:600}
+.seg button{text-align:center;flex:1;min-height:44px;border:1px solid #E4E8F3;border-radius:10px;background:#fff;font-weight:600}
 .seg button.on{background:#1800AD;border-color:#1800AD;color:#fff}
 
 /* Login */

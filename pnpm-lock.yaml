@@ -198,6 +198,10 @@ importers:
         version: 5.6.3
 
   packages/ui:
+    dependencies:
+      '@mahisys/domain':
+        specifier: workspace:*
+        version: link:../domain
     devDependencies:
       '@types/react':
         specifier: 18.3.12
