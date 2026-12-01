@@ -5,3 +5,4 @@ export * from './messaging/mock';
 export * from './hrms/types';
 export * from './tally/export';
 export * from './storage';
+export * from './devices';

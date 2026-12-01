@@ -1090,3 +1090,43 @@ export class ReportsController {
     return this.reports.run(actor().companyId, r.config as any);
   }
 }
+
+// ───────────── Device ingest (machine gateway; SPEC §12) ─────────────
+@Controller('integrations')
+export class DeviceController {
+  constructor(private readonly prisma: PrismaService, private readonly bus: EventBus) {}
+
+  /**
+   * Machine gateway push: status changes and hour meters. A "down" reading opens the downtime
+   * flow (breakdown ticket via the downtime.breakdown rule); running clears it.
+   * Auth: shared token per install (MACHINE_GATEWAY_TOKEN), sent as ?token=.
+   */
+  @Public() @Post('machine-events')
+  async machineEvents(@Query('token') token: string, @Body() body: unknown) {
+    if (!process.env.MACHINE_GATEWAY_TOKEN || token !== process.env.MACHINE_GATEWAY_TOKEN) throw new ForbiddenException({ error: 'forbidden', message: 'Bad gateway token' });
+    const b = parse(z.object({ readings: z.array(z.object({ machineCode: z.string(), at: z.string().datetime({ offset: true }), status: z.enum(['running', 'idle', 'down']).optional(), pieceCount: z.number().int().min(0).optional(), runHours: z.number().min(0).optional() })).max(1000) }), body);
+    let applied = 0;
+    for (const r of b.readings) {
+      const m = await this.prisma.machine.findFirst({ where: { code: r.machineCode } });
+      if (!m) continue;
+      await this.prisma.tx(async (tx) => {
+        const data: any = {};
+        if (r.runHours !== undefined && r.runHours > Number(m.run_hours)) data.run_hours = r.runHours;
+        if (r.status && r.status !== m.status) {
+          data.status = r.status;
+          if (r.status === 'down') {
+            const dt = await tx.downtime_entry.create({ data: { company_id: m.company_id, machine_id: m.id, reason_code: 'breakdown', start_at: new Date(r.at), note: 'Reported by machine gateway' } });
+            await this.bus.emit(tx, { type: 'downtime.breakdown', companyId: m.company_id, plantId: m.plant_id, entityType: 'machine', entityId: m.id, payload: { machine_code: m.code, downtime_id: dt.id, note: 'Machine gateway: stopped' } });
+          }
+          if (r.status === 'running' && m.status === 'down') {
+            await tx.downtime_entry.updateMany({ where: { machine_id: m.id, end_at: null }, data: { end_at: new Date(r.at) } });
+          }
+        }
+        if (Object.keys(data).length) await tx.machine.update({ where: { id: m.id }, data });
+        await this.bus.emit(tx, { type: 'machine.reading', companyId: m.company_id, plantId: m.plant_id, entityType: 'machine', entityId: m.id, payload: { status: r.status, piece_count: r.pieceCount, run_hours: r.runHours } });
+      });
+      applied++;
+    }
+    return { applied };
+  }
+}

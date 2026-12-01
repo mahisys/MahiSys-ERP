@@ -211,6 +211,22 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect((await c.as('accountant').get('/dispatch/invoices?pageSize=5000&format=csv')).status).toBe(200);
   });
 
+  it('machine gateway: down reading opens a breakdown ticket; running closes downtime; hour meter feeds PM', async () => {
+    process.env.MACHINE_GATEWAY_TOKEN = 'gw-token';
+    const st = (await import('supertest')).default(c.app.getHttpServer());
+    expect((await st.post('/integrations/machine-events?token=bad').send({ readings: [] })).status).toBe(403);
+    const at = c.clock.now().toISOString();
+    const r = await st.post('/integrations/machine-events?token=gw-token').send({ readings: [{ machineCode: 'Grinder-1', at, status: 'down', runHours: 1520.5 }] });
+    expect(r.body.applied).toBe(1);
+    await c.drain();
+    const m = await c.prisma.machine.findUniqueOrThrow({ where: { id: c.seed.machines['Grinder-1'] } });
+    expect(m.status).toBe('down');
+    expect(Number(m.run_hours)).toBe(1520.5);
+    expect(await c.prisma.breakdown_ticket.count({ where: { machine_id: m.id } })).toBe(1);
+    await st.post('/integrations/machine-events?token=gw-token').send({ readings: [{ machineCode: 'Grinder-1', at, status: 'running' }] });
+    expect(await c.prisma.downtime_entry.count({ where: { machine_id: m.id, end_at: null } })).toBe(0);
+  });
+
   it('portal users see only their own records', async () => {
     const { AuthService } = await import('../src/modules/platform/auth.service');
     const u = await c.prisma.user.create({ data: { company_id: c.seed.companyId, name: 'Norvex buyer', email: 'buyer@norvex.example', password_hash: await AuthService.hash('portal123'), realm: 'customer', party_id: c.seed.customers.NORVEX } });

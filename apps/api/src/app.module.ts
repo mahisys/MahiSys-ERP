@@ -43,7 +43,7 @@ import { FinanceService } from './modules/finance/finance.service';
 import { DashboardService } from './modules/dashboard/dashboard.service';
 import {
   ComplianceController, DashboardController, DispatchController, FinanceController, JobworkController, MaintenanceController,
-  PlanningController, PortalController, ImportController, GstReturnsController, ReportsController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
+  PlanningController, PortalController, ImportController, GstReturnsController, ReportsController, DeviceController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
 } from './modules/operations.controllers';
 import { HealthController } from './health.controller';
 import { ImportService } from './modules/imports/import.service';
@@ -62,7 +62,7 @@ import { ReportService } from './modules/reports/report.service';
   controllers: [
     HealthController, AuthController, TasksController, WorkflowController, AdminController, MastersController, EngineeringController, AccountsController,
     StoresController, PurchaseController, QualityController, SalesController, PlanningController, ProductionController, JobworkController,
-    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController, GstReturnsController, FilesController, ReportsController,
+    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController, GstReturnsController, FilesController, ReportsController, DeviceController,
   ],
   providers: [
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
