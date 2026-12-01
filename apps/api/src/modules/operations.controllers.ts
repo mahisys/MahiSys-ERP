@@ -32,6 +32,8 @@ import { ImportKind, ImportService, TEMPLATES } from './imports/import.service';
 import { NotesService } from './finance/notes.service';
 import { CapaService } from './quality/capa.service';
 import { RfqService } from './purchase/rfq.service';
+import { DATASETS, ReportService } from './reports/report.service';
+import { toCsv } from './platform/list';
 
 const docList = (model: string, sortable: string[], search: string[], extra?: (a: any) => any) =>
   async function (this: { prisma: PrismaService }, q: unknown, res: any) {
@@ -979,5 +981,55 @@ export class ImportController {
   run(@Param('kind') kind: string, @Body() body: unknown) {
     const b = parse(z.object({ csv: z.string().min(1).max(5_000_000), dry_run: z.boolean().default(false) }), body);
     return this.imports.run(actor().companyId, kind as ImportKind, b.csv, b.dry_run);
+  }
+}
+
+// ───────────── Report builder (SPEC §5) ─────────────
+const reportSpec = z.object({
+  dataset: z.string(),
+  columns: z.array(z.string()).min(1),
+  filters: z.array(z.object({ column: z.string(), op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', 'in']), value: z.any() })).optional(),
+  group_by: z.array(z.string()).optional(),
+  sort: z.object({ column: z.string(), desc: z.boolean().optional() }).optional(),
+  limit: z.number().int().positive().max(10000).optional(),
+});
+
+@Controller('reports')
+export class ReportsController {
+  constructor(private readonly prisma: PrismaService, private readonly reports: ReportService) {}
+
+  @Get('datasets') @Permission('report', 'view')
+  datasets() {
+    return Object.entries(DATASETS).map(([key, d]) => ({ key, label: d.label, columns: Object.entries(d.columns).map(([k, c]) => ({ key: k, label: c.label, type: c.type })) }));
+  }
+
+  @Post('run') @Permission('report', 'view')
+  async run(@Body() body: unknown, @Query('format') format: string, @Res({ passthrough: true }) res: any) {
+    const r = await this.reports.run(actor().companyId, parse(reportSpec, body));
+    if (format === 'csv') {
+      res.setHeader('content-type', 'text/csv');
+      res.setHeader('content-disposition', 'attachment; filename="report.csv"');
+      res.send(toCsv(r.rows));
+      return undefined;
+    }
+    return r;
+  }
+
+  @Get() @Permission('report', 'view')
+  list() {
+    return this.prisma.report_definition.findMany({ where: { company_id: actor().companyId }, orderBy: { name: 'asc' } });
+  }
+
+  /** Save a report; `schedule` = { channel: 'whatsapp'|'email', to_roles: string[], time: 'HH:MM' } (delivered by the daily jobs). */
+  @Post() @Permission('report', 'create')
+  save(@Body() body: unknown) {
+    const b = parse(z.object({ name: z.string().min(2), spec: reportSpec, schedule: z.object({ channel: z.enum(['whatsapp', 'email']), to_roles: z.array(z.string()).min(1), time: z.string().regex(/^\d{2}:\d{2}$/) }).optional() }), body);
+    return this.prisma.report_definition.create({ data: { company_id: actor().companyId, name: b.name, dataset: b.spec.dataset, config: b.spec as any, schedule: (b.schedule ?? null) as any } });
+  }
+
+  @Get(':id/run') @Permission('report', 'view')
+  async runSaved(@Param('id') id: string) {
+    const r = await this.prisma.report_definition.findFirstOrThrow({ where: { id, company_id: actor().companyId } });
+    return this.reports.run(actor().companyId, r.config as any);
   }
 }

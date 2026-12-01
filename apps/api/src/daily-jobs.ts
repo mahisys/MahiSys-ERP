@@ -8,6 +8,8 @@ import { StockService } from './modules/stores/stock.service';
 import { NotificationService } from './modules/platform/notification.service';
 import { EventBus } from './modules/platform/events.service';
 import { Clock } from './common/clock';
+import { ReportService } from './modules/reports/report.service';
+import { RosterService } from './modules/platform/roster.service';
 
 /**
  * Once-a-day jobs per company (SPEC §6.5, §8.12, §8.10, §9.2, §14): MSME and customer payment
@@ -38,6 +40,20 @@ export async function runDailyJobs(app: INestApplicationContext) {
         }
       });
       await prisma.tx((tx) => app.get(NotificationService).flushDigest(tx, company.id));
+      // Scheduled reports (SPEC §5): summary to each role holder on WhatsApp / email.
+      let reports = 0;
+      for (const def of await prisma.report_definition.findMany({ where: { company_id: company.id, NOT: { schedule: { equals: null as any } } } })) {
+        const sch = def.schedule as any;
+        if (!sch?.to_roles) continue;
+        const r = await app.get(ReportService).run(company.id, def.config as any);
+        const lines = r.rows.slice(0, 10).map((row: any) => Object.values(row).join(' · ')).join('\n');
+        await prisma.tx(async (tx) => {
+          for (const role of sch.to_roles) for (const uid of await app.get(RosterService).usersInRole(tx, company.id, role, null)) {
+            await app.get(NotificationService).notify(tx, { companyId: company.id, userId: uid, channels: [sch.channel], template: 'scheduled_report', params: { title: def.name, rows: String(r.rows.length), lines }, critical: true, dedupeKey: `report:${def.id}:${clock.now().toISOString().slice(0, 10)}` });
+          }
+        });
+        reports++;
+      }
       const invariants = await app.get(ReportsService).invariants(company.id);
       const stockCache = await app.get(StockService).cacheMatchesLedger(company.id);
       if (!stockCache) await app.get(StockService).rebuildCache(company.id);
@@ -45,7 +61,7 @@ export async function runDailyJobs(app: INestApplicationContext) {
         // eslint-disable-next-line no-console
         console.error(JSON.stringify({ level: 'error', msg: 'accounting invariants failed', company: company.id, invariants }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
       }
-      out[company.id] = { dues, pm, statutory, invariants_ok: invariants.ok, stock_cache_ok: stockCache };
+      out[company.id] = { dues, pm, statutory, reports, invariants_ok: invariants.ok, stock_cache_ok: stockCache };
     });
   }
   return out;

@@ -339,6 +339,20 @@ describe('end-to-end flows on seed data', () => {
     expect(brs.reconciles).toBe(true);
   });
 
+  it('report builder: grouped totals, filters, saved report, CSV; unknown columns refused', async () => {
+    const ds = ok(await c.as('sales_head').get('/reports/datasets'));
+    expect(ds.map((d: any) => d.key)).toContain('invoices');
+    const r = ok(await c.as('accounts_head').post('/reports/run', { dataset: 'invoices', columns: ['customer', 'total_paise', 'open_paise'], group_by: ['customer'], filters: [{ column: 'doc_type', op: 'eq', value: 'INV' }], sort: { column: 'total_paise', desc: true } }));
+    expect(r.rows[0].customer).toBe('Norvex Pumps');
+    expect(BigInt(r.totals.total_paise)).toBeGreaterThan(0n);
+    expect((await c.as('accounts_head').post('/reports/run', { dataset: 'invoices', columns: ['total_paise; DROP TABLE invoice'] })).status).toBe(422);
+    const saved = ok(await c.as('accounts_head').post('/reports', { name: 'Open invoices', spec: { dataset: 'invoices', columns: ['doc_no', 'open_paise'] }, schedule: { channel: 'whatsapp', to_roles: ['owner'], time: '08:00' } }));
+    expect(ok(await c.as('accounts_head').get(`/reports/${saved.id}/run`)).rows.length).toBeGreaterThan(0);
+    const csv = await c.as('accounts_head').post('/reports/run?format=csv', { dataset: 'production', columns: ['machine', 'good_qty'], group_by: ['machine'] });
+    expect(csv.text.split('\n')[0]).toBe('machine,good_qty');
+    expect((await c.as('operator').post('/reports/run', { dataset: 'tasks', columns: ['title'] })).status).toBe(403);
+  });
+
   it('a locked period rejects posting; posted vouchers are immutable', async () => {
     const period = await c.prisma.accounting_period.findFirstOrThrow({ where: { start_date: new Date('2026-11-01T00:00:00Z') } });
     ok(await c.as('accounts_head').post(`/accounts/periods/${period.id}/lock`));
