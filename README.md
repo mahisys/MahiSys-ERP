@@ -84,7 +84,6 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
 ## Not built yet (next steps in build order)
 
 - Real GSP and WhatsApp provider adapters (pending provider choice).
-- HRMS sync.
 - GSTR JSON in the portal upload format.
 - Machine and weighbridge adapters.
 - BullMQ for high-volume jobs.

@@ -1,7 +1,8 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { randomUUID } from 'crypto';
-import { LocalDiskStorage, MockGspAdapter, MockMessagingAdapter } from '@mahisys/integrations';
+import { LocalDiskStorage, MockGspAdapter, MockMessagingAdapter, NullHrmsAdapter } from '@mahisys/integrations';
+import { HRMS_ADAPTER, HrmsSyncService } from './modules/platform/hrms-sync.service';
 import * as path from 'path';
 import { FilesController, STORAGE } from './modules/files/files.controller';
 import { PrismaService } from './common/prisma.service';
@@ -67,12 +68,13 @@ import { ReportService } from './modules/reports/report.service';
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
     TaskEngine, AuthService, ApprovalService, CustomisationService, EngineeringService, StockService, StoresService, PostingService, ReportsService,
     PurchaseService, QualityService, SalesService, PlanningService, ProductionService, JobworkService, MaintenanceService, DispatchService,
-    EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService, CapaService, RfqService, ReportService,
+    EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService, CapaService, RfqService, ReportService, HrmsSyncService,
     // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
     { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
     { provide: MESSAGING_ADAPTERS, useValue: { whatsapp: new MockMessagingAdapter('whatsapp'), email: new MockMessagingAdapter('email'), sms: new MockMessagingAdapter('sms'), push: new MockMessagingAdapter('push') } },
     // ASSUMPTION: local-disk storage until an S3/MinIO adapter is configured (FILES_DIR).
     { provide: STORAGE, useFactory: () => new LocalDiskStorage(process.env.FILES_DIR ?? path.join(process.cwd(), '.files')) },
+    { provide: HRMS_ADAPTER, useValue: new NullHrmsAdapter() },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

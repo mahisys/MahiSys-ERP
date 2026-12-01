@@ -110,6 +110,19 @@ describe('platform: auth, permissions, task engine, customisation', () => {
     expect((await st.get(link.url)).status).toBe(403);
   });
 
+  it('HRMS sync brings employees and today\'s roster; task owner follows the roster', async () => {
+    const { HRMS_ADAPTER } = await import('../src/modules/platform/hrms-sync.service');
+    const adapter: any = c.app.get(HRMS_ADAPTER);
+    adapter.listEmployees = async () => [{ code: 'E-77', name: 'Supriya Waghmare', mobile: '9000000014', skills: ['CMM'], hourlyCostPaise: 25000n }];
+    adapter.roster = async () => [{ employeeCode: 'E-77', plantCode: 'CHAKAN', roleCode: 'quality_inspector', shiftCode: 'A', date: '2026-12-01' }, { employeeCode: 'NOPE', plantCode: 'CHAKAN', roleCode: 'x', shiftCode: 'A', date: '2026-12-01' }];
+    const r = ok(await c.as('system_admin').post('/admin/hrms/sync', { date: '2026-12-01' }));
+    expect(r).toEqual({ employees: 1, rostered: 1, skipped: ['NOPE@CHAKAN'] });
+    c.clock.set('2026-12-01T05:00:00.000Z');
+    const { RosterService } = await import('../src/modules/platform/roster.service');
+    const owner = await c.prisma.$transaction((tx) => c.app.get(RosterService).resolve(tx as any, c.seed.companyId, 'quality_inspector', c.seed.plantId, new Date('2026-12-01T05:00:00Z')));
+    expect(owner.userId).toBe(c.seed.users.quality_head); // mobile 9000000014 belongs to the Quality Head user in seed
+  });
+
   it('ad-hoc task can be completed by its owner', async () => {
     const t = ok(await c.as('plant_head').post('/tasks', { title: 'Check coolant stock', owner_role: 'storekeeper', plant_id: c.seed.plantId }));
     expect(t.owner_user_id).toBe(c.seed.users.storekeeper);

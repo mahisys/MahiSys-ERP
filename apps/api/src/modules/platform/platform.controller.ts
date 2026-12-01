@@ -11,6 +11,7 @@ import { renderPrint } from './customisation.service';
 import { listArgs, paged } from './list';
 import { AuditService } from './audit.service';
 import { fail } from '../../common/errors';
+import { HrmsSyncService } from './hrms-sync.service';
 
 @Controller('auth')
 export class AuthController {
@@ -182,7 +183,13 @@ export class WorkflowController {
 
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly hrms: HrmsSyncService) {}
+
+  /** Pull employees and the roster for a date from MahiSys HRMS (SPEC §8.13). */
+  @Post('hrms/sync') @Permission('setting', 'edit')
+  hrmsSync(@Body() body: any) {
+    return this.hrms.sync(actor().companyId, parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), body).date);
+  }
 
   /** Minimal staff directory for reassigning tasks: name and roles only. */
   @Get('users')

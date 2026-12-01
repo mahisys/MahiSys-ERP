@@ -22,6 +22,8 @@ export class RosterService {
         OR: [{ valid_to: null }, { valid_to: { gte: day } }],
       },
     });
+    // Most specific first: a dated row (e.g. today's HRMS roster) beats a standing one; newer beats older.
+    rows.sort((a, b) => Number(!!b.valid_to) - Number(!!a.valid_to) || b.valid_from.getTime() - a.valid_from.getTime());
     const pick = rows.find((r) => r.shift_code === shift) ?? rows.find((r) => r.shift_code === null) ?? rows[0];
     if (pick) {
       const u = await tx.user.findUnique({ where: { id: pick.user_id } });
