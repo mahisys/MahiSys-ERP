@@ -215,6 +215,7 @@ export default function AccountsPage() {
         sub={`${fy} · figures in ₹ lakh · every voucher posted from its source document`}
         actions={
           <>
+            <Link className="btn" href="/notes">Credit and debit notes</Link>
             <Button onClick={() => setTab('day')}>Day book</Button>
             <Button onClick={exportTb}>Export to Excel</Button>
           </>

@@ -300,6 +300,13 @@ describe('end-to-end flows on seed data', () => {
     expect(dn.kind).toBe('debit_note');
     expect(BigInt(dn.total_paise)).toBe(20n * 7100n * 118n / 100n);
     expect(dn.paid_paise).toBe('0');
+    const src = ok(await c.as('accountant').get(`/finance/debit-notes/source/${bill.id}`));
+    expect(src.lines[0]).toEqual(expect.objectContaining({ qty: 950, debited_qty: 20, returnable_qty: 930 }));
+    const stores = src.stores.find((w: any) => w.kind === 'stores');
+    expect(stores.lots[s.items['EN8-110']][0].heat_no).toBe('H-24-7781');
+    const det = ok(await c.as('accountant').get(`/purchase/bills/${dn.id}`));
+    expect(det.vendor_name).toBe('Halvora Steels');
+    expect(det.lines[0].item_code).toBe('EN8-110');
     expect((await c.as('accountant').post('/finance/debit-notes', { bill_id: bill.id, doc_date: today, reason: 'too many', lines: [{ bill_line_id: bill.lines[0].id, qty: 5000 }] })).status).toBe(422);
   });
 

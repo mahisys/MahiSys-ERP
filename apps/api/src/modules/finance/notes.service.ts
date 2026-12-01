@@ -92,6 +92,57 @@ export class NotesService {
     return crn;
   }
 
+  /** What can still be credited on an invoice, line by line (for the credit-note screen). */
+  async creditSource(companyId: string, invoiceId: string) {
+    const inv = await this.prisma.invoice.findFirstOrThrow({ where: { id: invoiceId, company_id: companyId }, include: { lines: true } });
+    const cust = await this.prisma.customer.findUniqueOrThrow({ where: { id: inv.customer_id } });
+    const reg = await this.prisma.gst_registration.findUniqueOrThrow({ where: { id: inv.gst_registration_id } });
+    const notes = await this.prisma.invoice.findMany({ where: { source_type: 'invoice', source_id: inv.id, doc_type: 'CRN', status: 'saved' }, include: { lines: true }, orderBy: { doc_date: 'asc' } });
+    const credited = (itemId: string) => notes.flatMap((n) => n.lines).filter((l) => l.item_id === itemId).reduce((s, l) => s + num(l.qty), 0);
+    return {
+      invoice: { id: inv.id, doc_no: inv.doc_no, doc_date: inv.doc_date, doc_type: inv.doc_type, status: inv.status, customer_id: cust.id, customer_name: cust.name, total_paise: inv.total_paise, open_paise: inv.total_paise - inv.received_paise, inter_state: reg.state_code !== inv.place_of_supply, supplier_state: reg.state_code, place_of_supply: inv.place_of_supply, einvoice_status: inv.einvoice_status },
+      lines: inv.lines.map((l) => ({ invoice_line_id: l.id, item_id: l.item_id, description: l.description, hsn: l.hsn, uom: l.uom, qty: num(l.qty), rate_paise: l.rate_paise, gst_percent: num(l.gst_percent), credited_qty: credited(l.item_id), returnable_qty: Math.max(0, Math.round((num(l.qty) - credited(l.item_id)) * 10000) / 10000) })),
+      credit_notes: notes.map((n) => ({ id: n.id, doc_no: n.doc_no, doc_date: n.doc_date, total_paise: n.total_paise, einvoice_status: n.einvoice_status, reason: (n.custom as any)?.reason ?? null })),
+    };
+  }
+
+  /** What can still be debited on a vendor bill, line by line (for the debit-note screen). */
+  async debitSource(companyId: string, billId: string) {
+    const bill = await this.prisma.vendor_bill.findFirstOrThrow({ where: { id: billId, company_id: companyId }, include: { lines: true } });
+    const vendor = await this.prisma.vendor.findUniqueOrThrow({ where: { id: bill.vendor_id } });
+    const plant = await this.prisma.plant.findUniqueOrThrow({ where: { id: bill.plant_id } });
+    const reg = await this.prisma.gst_registration.findUniqueOrThrow({ where: { id: plant.gst_registration_id } });
+    const notes = await this.prisma.vendor_bill.findMany({ where: { company_id: companyId, kind: 'debit_note', custom: { path: ['against'], equals: bill.id } }, include: { lines: true }, orderBy: { doc_date: 'asc' } });
+    const items = await this.prisma.item.findMany({ where: { id: { in: bill.lines.map((l) => l.item_id) } } });
+    const debited = (lineItem: string, grnLine: string | null) => notes.flatMap((n) => n.lines).filter((l) => l.item_id === lineItem && l.grn_line_id === grnLine).reduce((s, l) => s + num(l.qty), 0);
+    return {
+      bill: { id: bill.id, doc_no: bill.doc_no, doc_date: bill.doc_date, kind: bill.kind, status: bill.status, vendor_id: vendor.id, vendor_name: vendor.name, vendor_invoice_no: bill.vendor_invoice_no, plant_id: bill.plant_id, total_paise: bill.total_paise, open_paise: bill.total_paise - bill.tds_paise - bill.paid_paise, inter_state: vendor.state_code !== reg.state_code },
+      lines: bill.lines.map((l) => {
+        const it = items.find((i) => i.id === l.item_id)!;
+        const done = debited(l.item_id, l.grn_line_id);
+        return { bill_line_id: l.id, item_id: l.item_id, item_code: it.code, item_name: it.name, uom: it.uom, qty: num(l.qty), rate_paise: l.rate_paise, gst_percent: num(l.gst_percent), debited_qty: done, returnable_qty: Math.max(0, Math.round((num(l.qty) - done) * 10000) / 10000) };
+      }),
+      debit_notes: notes.map((n) => ({ id: n.id, doc_no: n.doc_no, doc_date: n.doc_date, total_paise: n.total_paise, reason: (n.custom as any)?.reason ?? null })),
+      // Stores the goods can leave from, with the lots of this bill's items (held / rejected included:
+      // they are going back). Served here so the accounts user needs no stores permissions.
+      stores: await Promise.all(
+        (await this.prisma.warehouse.findMany({ where: { plant_id: bill.plant_id, kind: { in: ['rejected', 'stores'] } }, orderBy: { kind: 'asc' } })).map(async (w) => ({
+          id: w.id, code: w.code, name: w.name, kind: w.kind,
+          lots: Object.fromEntries(await Promise.all(items.map(async (it) => [it.id, await this.lotsIn(it.id, w.id)]))),
+        })),
+      ),
+    };
+  }
+
+  private async lotsIn(itemId: string, warehouseId: string) {
+    const rows: any[] = await this.prisma.$queryRaw`
+      SELECT l.id, l.lot_no, l.heat_no, l.qc_status, SUM(s.qty_in) - SUM(s.qty_out) AS qty
+        FROM stock_ledger_entry s JOIN lot l ON l.id = s.lot_id
+       WHERE s.item_id = ${itemId}::uuid AND s.warehouse_id = ${warehouseId}::uuid
+       GROUP BY l.id HAVING SUM(s.qty_in) - SUM(s.qty_out) > 0 ORDER BY l.created_at`;
+    return rows.map((r) => ({ id: r.id, lot_no: r.lot_no, heat_no: r.heat_no, qc_status: r.qc_status, qty: num(r.qty) }));
+  }
+
   /** Save + IRN for the credit note when e-invoicing applies. */
   async creditNote(companyId: string, p: Parameters<NotesService['createCreditNote']>[2]) {
     const crn = await this.prisma.tx((tx) => this.createCreditNote(tx, companyId, p));
@@ -119,7 +170,9 @@ export class NotesService {
     for (const l of p.lines) {
       const bl = bill.lines.find((x) => x.id === l.bill_line_id);
       if (!bl) fail('bad_line', 'Line does not belong to this bill');
-      if (l.qty > num(bl!.qty) + 1e-6) fail('over_return', `Only ${num(bl!.qty)} billed on this line`, 'qty');
+      const earlier = await tx.vendor_bill_line.findMany({ where: { item_id: bl!.item_id, grn_line_id: bl!.grn_line_id, bill: { kind: 'debit_note', custom: { path: ['against'], equals: bill.id } }, NOT: { bill_id: dn.id } } });
+      const left = num(bl!.qty) - earlier.reduce((x, e) => x + num(e.qty), 0);
+      if (l.qty > left + 1e-6) fail('over_return', `Only ${Math.max(0, left)} can still be debited on this line`, 'qty');
       const item = await tx.item.findUniqueOrThrow({ where: { id: bl!.item_id } });
       const rate = l.rate_paise ?? bl!.rate_paise;
       const taxable = mulQtyRate(l.qty, rate);

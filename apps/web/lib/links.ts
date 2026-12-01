@@ -6,6 +6,8 @@ export function entityHref(type: string | null | undefined, id: string | null | 
     case 'quotation': return id ? `/sales/quotations/${id}` : '/sales';
     case 'enquiry': return '/sales?tab=enquiries';
     case 'invoice': return id ? `/einvoice/${id}` : '/einvoice';
+    case 'debit_note': return id ? `/notes/debit/${id}` : '/notes?tab=debit';
+    case 'credit_note': return id ? `/einvoice/${id}` : '/notes';
     case 'item': return id ? `/engineering/items/${id}` : '/engineering';
     case 'ecn': return '/engineering?tab=ecns';
     case 'indent':

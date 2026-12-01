@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Card, CardTitle, DocHeader, EmptyState, FieldBox, KpiCard, Modal, Pill, Row, Stepper, Table, formatDate, formatDayMonth, formatMoney, formatQty, formatTime, humanize, useToast, type Step, type Tone } from '@mahisys/ui';
 import { api, type Paged } from '@/lib/api';
-import { istToday, useAction, useApi, useLookup } from '@/lib/hooks';
+import { can, istToday, useAction, useApi, useLookup, useMe } from '@/lib/hooks';
 import { Field, Select } from './Field';
 import { QrCode } from './QrCode';
 
@@ -54,6 +54,7 @@ export function EinvoiceView({ id }: { id: string }) {
   const router = useRouter();
   const toast = useToast();
   const customers = useLookup('customer');
+  const me = useMe();
   const inv = useApi<Invoice>(`/dispatch/invoices/${id}`);
   const recent = useApi<Paged<ListInv>>('/dispatch/invoices', { pageSize: 200, sort: '-doc_date' });
   const monthStart = `${istToday().slice(0, 8)}01`;
@@ -92,8 +93,8 @@ export function EinvoiceView({ id }: { id: string }) {
     <>
       <DocHeader
         icon="IRN"
-        title={`GST e-Invoice · ${d.doc_no}`}
-        sub={[customers.name(d.customer_id), `${d.doc_type === 'INV' ? 'Tax invoice' : humanize(d.doc_type)} dated ${formatDate(d.doc_date)}`].join(' · ')}
+        title={`${d.doc_type === 'CRN' ? 'Credit note' : d.doc_type === 'DBN' ? 'Debit note' : 'GST e-Invoice'} · ${d.doc_no}`}
+        sub={[customers.name(d.customer_id), `${d.doc_type === 'INV' ? 'Tax invoice' : d.doc_type === 'CRN' ? 'Credit note' : humanize(d.doc_type)} dated ${formatDate(d.doc_date)}`].join(' · ')}
         pills={
           <>
             <Pill tone={ip.tone}>{d.einvoice_status === 'generated' ? 'IRN generated · live' : ip.label}</Pill>
@@ -107,6 +108,9 @@ export function EinvoiceView({ id }: { id: string }) {
               <Button onClick={() => setCancel(true)}>Cancel IRN</Button>
             ) : (
               d.einvoice_status !== 'cancelled' && <Button disabled={retry.isPending} onClick={() => retry.mutate()}>Retry IRN</Button>
+            )}
+            {d.doc_type === 'INV' && d.status === 'saved' && can(me.data, 'credit_note', 'create') && (
+              <Button onClick={() => router.push(`/notes/credit/new?invoice=${id}`)}>Raise credit note</Button>
             )}
             <Button
               disabled={!e?.payload}

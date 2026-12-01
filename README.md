@@ -68,6 +68,10 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
 - Finance: three-way match, with mismatched bills held unposted; MSME due-date clock; TDS; payments; receipts; ageing; job cost.
 - Bank reconciliation: statement import, auto and manual match, BRS. GST return data: GSTR-1 B2B and HSN summary, GSTR-3B working. CSV import templates with all-or-nothing validation. Tally XML export of ledgers and vouchers.
 - Accounts: posting service for every row of SPEC §9.2; DB-enforced balanced, immutable vouchers and period lock; general ledger; day book; trial balance; P&L with gross and net profit; vertical balance sheet with a balanced check; nightly invariants.
+- Credit and debit note screens (`/notes`):
+  - raise against an invoice or vendor bill with only the quantities still returnable;
+  - choose what happens to the goods (QC hold, rejected, or a rate credit with no goods), with a live GST preview;
+  - credit notes get their own IRN; debit notes tell the vendor on WhatsApp.
 - Owner dashboard read model and a "Where is SO-2284?" query handler; WhatsApp inbound webhook; customer and vendor portals; compliance calendar.
 
 ## Tests

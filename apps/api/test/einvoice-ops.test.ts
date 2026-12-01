@@ -107,6 +107,11 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     const after = await c.prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } });
     expect(after.received_paise).toBe(BigInt(r.credit_note.total_paise));
     expect((await c.as('accountant').post('/finance/credit-notes', { invoice_id: inv.id, doc_date: today, reason: 'again', return_to: 'qc_hold', lines: [{ invoice_line_id: inv.lines[0].id, qty: 9 }] })).status).toBe(422);
+    const src = ok(await c.as('accountant').get(`/finance/credit-notes/source/${inv.id}`));
+    expect(src.lines[0]).toEqual(expect.objectContaining({ qty: 10, credited_qty: 2, returnable_qty: 8 }));
+    expect(src.credit_notes[0].reason).toBe('Damaged in transit');
+    const list = ok(await c.as('accountant').get(`/dispatch/invoices?filter=${encodeURIComponent(JSON.stringify({ doc_type: 'CRN' }))}`));
+    expect(list.data.every((x: any) => x.doc_type === 'CRN')).toBe(true);
     const invs = ok(await c.as('accounts_head').get('/accounts/invariants'));
     expect(invs.inventory.ok && invs.receivable.ok).toBe(true);
   });

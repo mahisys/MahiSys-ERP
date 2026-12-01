@@ -46,7 +46,7 @@ await check('ask box answers "Where is SO-2284?"', async () => {
 });
 
 await check('every module page renders without an error at desktop and phone width', async () => {
-  const routes = ['/', '/sales', '/engineering', '/planning', '/purchase', '/stores', '/production', '/jobwork', '/quality', '/maintenance', '/dispatch', '/einvoice', '/costing', '/accounts', '/workflows', '/reports'];
+  const routes = ['/', '/sales', '/engineering', '/planning', '/purchase', '/stores', '/production', '/jobwork', '/quality', '/maintenance', '/dispatch', '/einvoice', '/costing', '/accounts', '/workflows', '/reports', '/notes', '/notes/credit/new', '/notes/debit/new'];
   for (const vp of [{ width: 1600, height: 1000 }, { width: 390, height: 844 }]) {
     const page = await browser.newPage({ viewport: vp });
     const errors = [];

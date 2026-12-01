@@ -301,6 +301,7 @@ export const RULES: Array<[string, string, string, any[], Act[]]> = [
   ['complaint', 'Customer complaint → containment in 24 h', 'customer_complaint.logged', [], [task('complaint_containment', 'Contain complaint {{payload.doc_no}} from {{payload.customer_name}}: {{payload.description}}', 'quality_head', ['customer_complaint.contained'], { notify_roles: ['sales', 'owner'], priority: 'high' })]],
   ['capa-action', 'CAPA opened → action by due date', 'capa.opened', [], [task('capa_action', 'CAPA {{payload.doc_no}}: {{payload.action}}', 'quality_head', ['capa.action_done'], { due_at_path: 'payload.due_date' })]],
   ['capa-effectiveness', 'CAPA action done → effectiveness check', 'capa.action_done', [], [task('capa_effectiveness', 'Check effectiveness of CAPA {{payload.doc_no}}', 'quality_head', ['capa.closed', 'capa.reopened'], { due_at_path: 'payload.effectiveness_due' })]],
+  ['debit-note-vendor', 'Debit note → tell the vendor', 'debit_note.saved', [], [party('payload.vendor_whatsapp', 'Debit note {{payload.doc_no}} against {{payload.against}}: {{payload.reason}}')]],
   ['repeat-defect', 'Repeat defect suggests CAPA', 'quality.repeat_defect', [], [notify(['quality_head'], 'Repeat defect "{{payload.defect}}" ({{payload.count}} times): open a CAPA')]],
   ['drawing-released', 'New drawing revision released', 'drawing.revision_released', [], [notify(['production_supervisor', 'planner'], 'Drawing {{payload.drawing_no}} rev {{payload.revision}} released. Old revision blocked. Affected: {{payload.affected_work_orders}}')]],
 ];

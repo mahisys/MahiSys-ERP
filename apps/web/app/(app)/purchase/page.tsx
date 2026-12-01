@@ -1,5 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { rupeesToPaise } from '@mahisys/domain';
 import { Button, Card, CardTitle, EmptyState, ListItem, Modal, PageHeader, Pill, ProgressBar, Row, StatusPill, Table, Tabs, formatDate, formatDayMonth, formatMoney, humanize, unitLabel, type Column } from '@mahisys/ui';
 import { ListCard } from '@/components/ListCard';
@@ -113,6 +114,7 @@ function VendorCard({ q, recommended, uom }: { q: QuoteRow; recommended: boolean
 
 export default function PurchasePage() {
   const me = useMe();
+  const router = useRouter();
   const plantId = usePlantId();
   const items = useLookup('item');
   const [tab, setTab] = useState<Tab>('orders');
@@ -159,7 +161,7 @@ export default function PurchasePage() {
     { key: 'due', header: 'Due', sort: 'due_date', render: (r) => formatDate(r.due_date) },
     { key: 'v', header: 'Amount ₹', num: true, render: (r) => formatMoney(r.total_paise, { plain: true }) },
     { key: 'm', header: 'PO · GRN · bill', sort: 'match_status', render: (r) => <Pill tone={matchTone(r.match_status)}>{r.match_status === 'mismatch' ? 'Mismatch · on hold' : humanize(r.match_status)}</Pill> },
-    { key: 'a', header: '', render: (r) => (r.match_status === 'mismatch' && can(me.data, 'vendor_bill', 'approve') ? <Button small onClick={(e) => { e.stopPropagation(); release.mutate(r.id); }}>Release</Button> : null) },
+    { key: 'a', header: '', render: (r) => (r.match_status === 'mismatch' && can(me.data, 'vendor_bill', 'approve') ? <Button small onClick={(e) => { e.stopPropagation(); release.mutate(r.id); }}>Release</Button> : r.kind === 'debit_note' ? <Pill tone="c">Debit note</Pill> : r.match_status === 'matched' && can(me.data, 'vendor_bill', 'create') ? <Button small onClick={(e) => { e.stopPropagation(); router.push(`/notes/debit/new?bill=${r.id}`); }}>Debit note</Button> : null) },
   ];
   const rfqCols: Column<Rfq>[] = [
     { key: 'n', header: 'RFQ', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },

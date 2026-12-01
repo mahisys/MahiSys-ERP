@@ -264,7 +264,15 @@ export class PurchaseController {
 
   @Get('bills') @Permission('vendor_bill', 'view')
   bills(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
-    return docList('vendor_bill', [...DOC_SORT, 'vendor_id', 'due_date', 'match_status'], ['doc_no', 'vendor_invoice_no']).call(this, q, res);
+    return docList('vendor_bill', [...DOC_SORT, 'vendor_id', 'due_date', 'match_status', 'kind', 'total_paise'], ['doc_no', 'vendor_invoice_no']).call(this, q, res);
+  }
+
+  @Get('bills/:id') @Permission('vendor_bill', 'view')
+  async billGet(@Param('id') id: string) {
+    const b = await this.prisma.vendor_bill.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    const [named] = await withNames(this.prisma, [b]);
+    const lines = await withNames(this.prisma, b.lines);
+    return { ...named, lines };
   }
 
   @Post('payments') @Permission('payment', 'create')
@@ -732,7 +740,7 @@ export class DispatchController {
 
   @Get('invoices') @Permission('invoice', 'view')
   list(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
-    return docList('invoice', [...DOC_SORT, 'customer_id', 'einvoice_status', 'due_date', 'total_paise'], ['doc_no']).call(this, q, res);
+    return docList('invoice', [...DOC_SORT, 'customer_id', 'einvoice_status', 'due_date', 'total_paise', 'doc_type', 'source_id'], ['doc_no']).call(this, q, res);
   }
 
   @Get('invoices/:id') @Permission('invoice', 'view')
@@ -781,6 +789,16 @@ export class FinanceController {
   creditNote(@Body() body: unknown) {
     const b = parse(z.object({ invoice_id: uuid, doc_date: dateStr, reason: z.string().min(3), return_to: z.enum(['qc_hold', 'rejected', 'none']), lines: z.array(z.object({ invoice_line_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise.optional() })).min(1) }), body);
     return this.notes.creditNote(actor().companyId, b);
+  }
+
+  @Get('credit-notes/source/:invoiceId') @Permission('credit_note', 'create')
+  creditSource(@Param('invoiceId') id: string) {
+    return this.notes.creditSource(actor().companyId, id);
+  }
+
+  @Get('debit-notes/source/:billId') @Permission('vendor_bill', 'create')
+  debitSource(@Param('billId') id: string) {
+    return this.notes.debitSource(actor().companyId, id);
   }
 
   /** Purchase return / debit note against a booked bill. */
