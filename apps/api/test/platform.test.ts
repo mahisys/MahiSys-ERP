@@ -91,6 +91,10 @@ describe('platform: auth, permissions, task engine, customisation', () => {
     const r = await c.as('planner').post(`/production/work-orders/${wo.id}/release`);
     expect(r.status).toBe(403);
     expect(r.body.message).toBe('No access to this plant');
+    const list = ok(await c.as('planner').get('/production/work-orders?pageSize=500'));
+    expect(list.data.find((w: any) => w.id === wo.id)).toBeUndefined();
+    const ownerList = ok(await c.as('owner').get('/production/work-orders?pageSize=500'));
+    expect(ownerList.data.find((w: any) => w.id === wo.id)).toBeTruthy();
   });
 
   it('ad-hoc task can be completed by its owner', async () => {

@@ -34,7 +34,11 @@ const docList = (model: string, sortable: string[], search: string[], extra?: (a
     const a = actor();
     const lq = parse(listQuery, q);
     const args = listArgs(lq, sortable, search);
-    const where = { ...args.where, company_id: a.companyId, ...(extra ? extra(a) : {}) };
+    const where: any = { ...args.where, company_id: a.companyId, ...(extra ? extra(a) : {}) };
+    // Plant scope on lists: users without an all-plants grant see only their plants' documents.
+    if (sortable.includes('plant_id') && !a.roles.some((r: any) => r.plantId === null)) {
+      where.plant_id = { in: [...new Set(a.roles.map((r: any) => r.plantId))] };
+    }
     const m = (this.prisma as any)[model];
     return paged(lq, () => m.count({ where }), () => m.findMany({ ...args, where }), res);
   };
