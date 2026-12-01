@@ -255,6 +255,31 @@ describe('end-to-end flows on seed data', () => {
     expect((await c.as('accountant').post('/finance/debit-notes', { bill_id: bill.id, doc_date: today, reason: 'too many', lines: [{ bill_line_id: bill.lines[0].id, qty: 5000 }] })).status).toBe(422);
   });
 
+  it('D. complaint → containment → CAPA → effectiveness check (not effective reopens, then closes)', async () => {
+    const s = c.seed;
+    const cmp = ok(await c.as('sales').post('/quality/complaints', { customer_id: s.customers.NORVEX, item_id: s.items['FA-80'], invoice_id: ids.invoice, description: 'Two flanges with burr on bolt holes', doc_date: today }));
+    await c.drain();
+    const t = await c.prisma.task.findFirstOrThrow({ where: { entity_id: cmp.id, type: 'complaint_containment' } });
+    expect(t.owner_role).toBe('quality_head');
+    ok(await c.as('quality_head').post(`/quality/complaints/${cmp.id}/contain`, { action: 'Stock at customer and FG sorted; 0 more found' }));
+    await c.drain();
+    expect((await c.prisma.task.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('done');
+    const capa = ok(await c.as('quality_head').post('/quality/capas', { complaint_id: cmp.id, root_cause: 'Deburring step skipped on VMC night shift', action: 'Add deburr check to VMC job card', due_date: '2026-12-10' }));
+    await c.drain();
+    const act = await c.prisma.task.findFirstOrThrow({ where: { entity_id: capa.id, type: 'capa_action', status: 'open' } });
+    expect(act.due_at.toISOString()).toBe('2026-12-10T11:30:00.000Z');
+    expect((await c.as('quality_head').post(`/quality/capas/${capa.id}/verify`, { effective: true, note: 'x' })).status).toBe(422);
+    ok(await c.as('quality_head').post(`/quality/capas/${capa.id}/done`, { effectiveness_days: 30 }));
+    await c.drain();
+    expect((await c.prisma.task.findUniqueOrThrow({ where: { id: act.id } })).status).toBe('done');
+    ok(await c.as('quality_head').post(`/quality/capas/${capa.id}/verify`, { effective: false, note: 'Burr seen again in lot 2' }));
+    await c.drain();
+    expect(await c.prisma.task.count({ where: { entity_id: capa.id, type: 'capa_action', status: 'open' } })).toBe(1);
+    ok(await c.as('quality_head').post(`/quality/capas/${capa.id}/done`));
+    ok(await c.as('quality_head').post(`/quality/capas/${capa.id}/verify`, { effective: true, note: 'No burr in 3 lots' }));
+    expect((await c.prisma.customer_complaint.findUniqueOrThrow({ where: { id: cmp.id } })).status).toBe('closed');
+  });
+
   it('accounting invariants hold, trial balance and balance sheet balance', async () => {
     const tb = ok(await c.as('accounts_head').get(`/accounts/trial-balance?from=2026-04-01&to=${today}`));
     expect(tb.balanced).toBe(true);

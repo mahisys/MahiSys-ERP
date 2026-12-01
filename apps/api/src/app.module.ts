@@ -46,6 +46,7 @@ import { HealthController } from './health.controller';
 import { ImportService } from './modules/imports/import.service';
 import { BankRecoService } from './modules/accounts/bank-reco.service';
 import { NotesService } from './modules/finance/notes.service';
+import { CapaService } from './modules/quality/capa.service';
 
 /**
  * Modular monolith (SPEC §3.3). One Nest module keeps DI simple; module boundaries are kept
@@ -62,7 +63,7 @@ import { NotesService } from './modules/finance/notes.service';
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
     TaskEngine, AuthService, ApprovalService, CustomisationService, EngineeringService, StockService, StoresService, PostingService, ReportsService,
     PurchaseService, QualityService, SalesService, PlanningService, ProductionService, JobworkService, MaintenanceService, DispatchService,
-    EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService,
+    EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService, CapaService,
     // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
     { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
     { provide: MESSAGING_ADAPTERS, useValue: { whatsapp: new MockMessagingAdapter('whatsapp'), email: new MockMessagingAdapter('email'), sms: new MockMessagingAdapter('sms'), push: new MockMessagingAdapter('push') } },

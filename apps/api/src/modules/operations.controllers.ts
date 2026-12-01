@@ -29,6 +29,7 @@ import { AuthService } from './platform/auth.service';
 import { fail } from '../common/errors';
 import { ImportKind, ImportService, TEMPLATES } from './imports/import.service';
 import { NotesService } from './finance/notes.service';
+import { CapaService } from './quality/capa.service';
 
 const docList = (model: string, sortable: string[], search: string[], extra?: (a: any) => any) =>
   async function (this: { prisma: PrismaService }, q: unknown, res: any) {
@@ -223,7 +224,45 @@ export class PurchaseController {
 // ───────────── Quality ─────────────
 @Controller('quality')
 export class QualityController {
-  constructor(readonly prisma: PrismaService, private readonly quality: QualityService) {}
+  constructor(readonly prisma: PrismaService, private readonly quality: QualityService, private readonly capa: CapaService) {}
+
+  @Post('complaints') @Permission('complaint', 'create')
+  complaint(@Body() body: unknown) {
+    const b = parse(z.object({ customer_id: uuid, item_id: uuid.optional(), invoice_id: uuid.optional(), description: z.string().min(5), doc_date: dateStr }), body);
+    return this.prisma.tx((tx) => this.capa.logComplaint(tx, actor().companyId, b));
+  }
+
+  @Get('complaints') @Permission('complaint', 'view')
+  complaints(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('customer_complaint', ['doc_no', 'doc_date', 'status', 'created_at', 'customer_id'], ['doc_no', 'description']).call(this, q, res);
+  }
+
+  @Post('complaints/:cid/contain') @Permission('complaint', 'approve')
+  contain(@Param('cid') id: string, @Body() body: any) {
+    return this.prisma.tx((tx) => this.capa.contain(tx, id, body?.action));
+  }
+
+  @Post('capas') @Permission('ncr', 'approve')
+  openCapa(@Body() body: unknown) {
+    const b = parse(z.object({ ncr_id: uuid.optional(), complaint_id: uuid.optional(), root_cause: z.string().min(3), action: z.string().min(3), owner_user_id: uuid.optional(), due_date: dateStr }), body);
+    return this.prisma.tx((tx) => this.capa.open(tx, actor().companyId, b));
+  }
+
+  @Get('capas') @Permission('ncr', 'view')
+  capas(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('capa', ['doc_no', 'status', 'created_at', 'due_date'], ['doc_no', 'action', 'root_cause']).call(this, q, res);
+  }
+
+  @Post('capas/:cid/done') @Permission('ncr', 'approve')
+  capaDone(@Param('cid') id: string, @Body() body: any) {
+    return this.prisma.tx((tx) => this.capa.actionDone(tx, id, body?.effectiveness_days ?? 30));
+  }
+
+  @Post('capas/:cid/verify') @Permission('ncr', 'approve')
+  capaVerify(@Param('cid') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ effective: z.boolean(), note: z.string() }), body);
+    return this.prisma.tx((tx) => this.capa.verify(tx, id, b.effective, b.note));
+  }
 
   @Get('queue') @Permission('inspection', 'view')
   async queue() {
