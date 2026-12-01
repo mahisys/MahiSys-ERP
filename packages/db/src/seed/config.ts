@@ -120,7 +120,7 @@ export const LEDGERS: Array<[string, string, string, string | null, boolean, boo
   ['2204', 'Cess Output', 'L-TAX', 'gst_output_cess', false, false],
   ['2205', 'TDS Payable', 'L-TAX', 'tds_payable', false, false],
   ['3101', "Proprietors' Capital", 'E-CAP', null, false, false],
-  ['3201', 'Retained Earnings', 'E-RES', null, false, false],
+  ['3201', 'Retained Earnings', 'E-RES', 'opening_balance', false, false],
   ['4101', 'Sales - Manufactured Goods', 'I-SALES', 'sales', false, false],
   ['4102', 'Sales Returns', 'I-SALES', 'sales_return', false, false],
   ['4103', 'Stock Transfer Sales', 'I-SALES', 'stock_transfer_sales', false, false],

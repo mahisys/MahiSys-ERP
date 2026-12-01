@@ -40,9 +40,10 @@ import { FinanceService } from './modules/finance/finance.service';
 import { DashboardService } from './modules/dashboard/dashboard.service';
 import {
   ComplianceController, DashboardController, DispatchController, FinanceController, JobworkController, MaintenanceController,
-  PlanningController, PortalController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
+  PlanningController, PortalController, ImportController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
 } from './modules/operations.controllers';
 import { HealthController } from './health.controller';
+import { ImportService } from './modules/imports/import.service';
 
 /**
  * Modular monolith (SPEC §3.3). One Nest module keeps DI simple; module boundaries are kept
@@ -53,13 +54,13 @@ import { HealthController } from './health.controller';
   controllers: [
     HealthController, AuthController, TasksController, WorkflowController, AdminController, MastersController, EngineeringController, AccountsController,
     StoresController, PurchaseController, QualityController, SalesController, PlanningController, ProductionController, JobworkController,
-    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController,
+    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController,
   ],
   providers: [
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
     TaskEngine, AuthService, ApprovalService, CustomisationService, EngineeringService, StockService, StoresService, PostingService, ReportsService,
     PurchaseService, QualityService, SalesService, PlanningService, ProductionService, JobworkService, MaintenanceService, DispatchService,
-    EinvoiceService, FinanceService, DashboardService,
+    EinvoiceService, FinanceService, DashboardService, ImportService,
     // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
     { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
     { provide: MESSAGING_ADAPTERS, useValue: { whatsapp: new MockMessagingAdapter('whatsapp'), email: new MockMessagingAdapter('email'), sms: new MockMessagingAdapter('sms'), push: new MockMessagingAdapter('push') } },

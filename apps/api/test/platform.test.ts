@@ -102,3 +102,25 @@ describe('platform: auth, permissions, task engine, customisation', () => {
     expect(r.body.user.locale).toBe('mr');
   });
 });
+
+describe('import framework', () => {
+  let c: Ctx;
+  beforeAll(async () => { c = await setup(); });
+  afterAll(async () => teardown(c));
+
+  it('reports every bad row and writes nothing; a clean file imports items and lot-wise opening stock with postings', async () => {
+    const bad = ok(await c.as('system_admin').post('/imports/items', { csv: 'code,name,type,uom,hsn\nNEW-1,New part,finished,NOS,12\nFA-80,Dup,finished,NOS,84819090\nNEW-2,,widget,NOS,' }));
+    expect(bad.ok).toBe(false);
+    expect(bad.errors.map((e: any) => `${e.row}:${e.field}`)).toEqual(expect.arrayContaining(['2:hsn', '3:code', '4:name', '4:type']));
+    expect(await c.prisma.item.count({ where: { code: 'NEW-1' } })).toBe(0);
+    const good = ok(await c.as('system_admin').post('/imports/items', { csv: 'code,name,type,uom,hsn\nNEW-1,New part,finished,NOS,84819090' }));
+    expect(good.ok).toBe(true);
+    const st = ok(await c.as('system_admin').post('/imports/opening_stock', { csv: 'item_code,warehouse_code,lot_no,heat_no,qty,rate_rupees,as_of\nEN8-110,STORES,OPEN-1,H-OPEN-1,500,71.50,2026-04-01\nGSK-80,STORES,OPEN-2,,40,95,2026-04-01' }));
+    expect(st.ok).toBe(true);
+    const inv = ok(await c.as('accounts_head').get('/accounts/invariants'));
+    expect(inv.inventory.ledger_paise).toBe(String(500 * 7150 + 40 * 9500));
+    expect(inv.inventory.ok).toBe(true);
+    const tb = ok(await c.as('accounts_head').get('/accounts/trial-balance?from=2026-04-01&to=2026-12-31'));
+    expect(tb.balanced).toBe(true);
+  });
+});

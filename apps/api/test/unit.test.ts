@@ -26,3 +26,10 @@ describe('task engine helpers', () => {
     expect(html).toBe('<b>&lt;x&gt;</b>IRN abc[1:A][2:B]');
   });
 });
+
+describe('csv parser', () => {
+  it('handles quotes, commas and CRLF', async () => {
+    const { parseCsv } = await import('../src/modules/imports/import.service');
+    expect(parseCsv('a,b\r\n"x, y","he said ""hi"""\n\n1,2')).toEqual([['a', 'b'], ['x, y', 'he said "hi"'], ['1', '2']]);
+  });
+});

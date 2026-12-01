@@ -27,6 +27,7 @@ import { TaskEngine } from './platform/task-engine.service';
 import { ApprovalService } from './platform/approval.service';
 import { AuthService } from './platform/auth.service';
 import { fail } from '../common/errors';
+import { ImportKind, ImportService, TEMPLATES } from './imports/import.service';
 
 const docList = (model: string, sortable: string[], search: string[], extra?: (a: any) => any) =>
   async function (this: { prisma: PrismaService }, q: unknown, res: any) {
@@ -764,5 +765,23 @@ export class ComplianceController {
   async done(@Param('id') id: string, @Body() body: any) {
     await this.prisma.statutory_calendar_item.findFirstOrThrow({ where: { id, company_id: actor().companyId } });
     return this.prisma.statutory_calendar_item.update({ where: { id }, data: { status: 'done', proof_file_id: body?.proof_file_id } });
+  }
+}
+
+// ───────────── Import framework (Excel/CSV templates) ─────────────
+@Controller('imports')
+export class ImportController {
+  constructor(private readonly imports: ImportService) {}
+
+  @Get('templates') @Permission('import_job', 'view')
+  templates() {
+    return Object.fromEntries(Object.entries(TEMPLATES).map(([k, cols]) => [k, { columns: cols, csv: cols.map((c) => c.replace('*', '')).join(',') }]));
+  }
+
+  /** Body: { csv: "<file text>", dry_run?: boolean }. Validates every row; writes all or nothing. */
+  @Post(':kind') @Permission('import_job', 'create')
+  run(@Param('kind') kind: string, @Body() body: unknown) {
+    const b = parse(z.object({ csv: z.string().min(1).max(5_000_000), dry_run: z.boolean().default(false) }), body);
+    return this.imports.run(actor().companyId, kind as ImportKind, b.csv, b.dry_run);
   }
 }
