@@ -184,6 +184,13 @@ describe('end-to-end flows on seed data', () => {
     expect(BigInt(atV[0].value_paise)).toBeGreaterThan(0n);
     expect(await c.prisma.task.count({ where: { entity_id: ch.id, type: { in: ['jobwork_return', 'jobwork_statutory'] }, status: 'open' } })).toBe(2);
     expect((await c.as('purchase_head').post(`/jobwork/challans/${ch.id}/close`)).status).toBe(422); // unexplained qty
+    // Vendor replies on WhatsApp with a date → challan and follow-up task move
+    process.env.WHATSAPP_WEBHOOK_TOKEN = 'test-token';
+    const st = (await import('supertest')).default(c.app.getHttpServer());
+    const reply = await st.post('/webhooks/whatsapp?token=test-token').send({ from: '9100000003', text: 'Plating done, will deliver on 5/12' });
+    expect(reply.body.reply).toContain('2026-12-05');
+    expect((await c.prisma.jobwork_challan.findUniqueOrThrow({ where: { id: ch.id } })).expected_return.toISOString().slice(0, 10)).toBe('2026-12-05');
+    expect((await st.post('/webhooks/whatsapp?token=wrong').send({ from: '9100000003', text: '6/12' })).status).toBe(403);
     ok(await c.as('storekeeper').post('/jobwork/receipts', { challan_line_id: ch.lines[0].id, doc_date: today, qty_received: 98 }));
     await c.drain();
     ok(await c.as('purchase_head').post(`/jobwork/challans/${ch.id}/close`));

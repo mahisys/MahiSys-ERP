@@ -45,3 +45,17 @@ describe('tally export', () => {
     expect(xml).toContain('Pay &lt;vendor&gt;');
   });
 });
+
+describe('vendor reply dates', () => {
+  it('reads common Indian date forms; past day-month rolls to next year', async () => {
+    const { parseReplyDate } = await import('../src/modules/operations.controllers');
+    const now = new Date('2026-12-01T05:00:00Z');
+    expect(parseReplyDate('Will send back on 9/12', now)).toBe('2026-12-09');
+    expect(parseReplyDate('ready by 09-12-2026', now)).toBe('2026-12-09');
+    expect(parseReplyDate('dispatch 12 Dec evening', now)).toBe('2026-12-12');
+    expect(parseReplyDate('Jan 5 for sure', now)).toBe('2027-01-05');
+    expect(parseReplyDate('2026-12-15', now)).toBe('2026-12-15');
+    expect(parseReplyDate('31/02', now)).toBeNull();
+    expect(parseReplyDate('ok noted', now)).toBeNull();
+  });
+});

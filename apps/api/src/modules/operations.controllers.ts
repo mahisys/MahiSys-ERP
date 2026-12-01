@@ -2,7 +2,7 @@
  * HTTP controllers for the business modules. Each endpoint declares its permission
  * (enforced server-side by PermissionGuard) and delegates to the module service.
  */
-import { Body, Controller, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { actor, assertPlantScope, can } from '../common/context';
 import { z, parse, uuid, dateStr, paise, listQuery } from '../common/zod';
@@ -24,6 +24,7 @@ import { EinvoiceService } from './dispatch/einvoice.service';
 import { FinanceService } from './finance/finance.service';
 import { DashboardService } from './dashboard/dashboard.service';
 import { TaskEngine } from './platform/task-engine.service';
+import { EventBus } from './platform/events.service';
 import { ApprovalService } from './platform/approval.service';
 import { AuthService } from './platform/auth.service';
 import { fail } from '../common/errors';
@@ -799,16 +800,58 @@ export class DashboardController {
  * free text "where is SO-…" goes to the query handler. The provider signature check belongs
  * in the real adapter; the mock accepts a shared token from settings/env.
  */
+/** Dates in vendor replies: 2026-12-09, 9/12, 09-12-2026, 9 Dec, Dec 9. Returns YYYY-MM-DD or null. */
+export function parseReplyDate(text: string, now: Date): string | null {
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const ist = new Date(now.getTime() + 330 * 60000);
+  const year = ist.getUTCFullYear();
+  const mk = (y: number, m: number, day: number) => {
+    if (m < 1 || m > 12 || day < 1 || day > 31) return null;
+    let yy = y < 100 ? 2000 + y : y;
+    let dt = new Date(Date.UTC(yy, m - 1, day));
+    if (dt.getUTCDate() !== day) return null;
+    // A bare day/month in the past means next year.
+    if (y === year && dt.getTime() < Date.UTC(year, ist.getUTCMonth(), ist.getUTCDate())) dt = new Date(Date.UTC(++yy, m - 1, day));
+    return dt.toISOString().slice(0, 10);
+  };
+  const t = text.toLowerCase();
+  let m = t.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (m) return mk(+m[1], +m[2], +m[3]);
+  m = t.match(/\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b/);
+  if (m) return mk(m[3] ? +m[3] : year, +m[2], +m[1]);
+  m = t.match(/\b(\d{1,2})\s*([a-z]{3})[a-z]*\b/);
+  if (m && months.includes(m[2])) return mk(year, months.indexOf(m[2]) + 1, +m[1]);
+  m = t.match(/\b([a-z]{3})[a-z]*\s*(\d{1,2})\b/);
+  if (m && months.includes(m[1])) return mk(year, months.indexOf(m[1]) + 1, +m[2]);
+  return null;
+}
+
 @Controller('webhooks')
 export class WebhookController {
-  constructor(private readonly prisma: PrismaService, private readonly engine: TaskEngine, private readonly approvals: ApprovalService, private readonly dash: DashboardService, private readonly auth: AuthService) {}
+  constructor(private readonly prisma: PrismaService, private readonly engine: TaskEngine, private readonly approvals: ApprovalService, private readonly dash: DashboardService, private readonly auth: AuthService, private readonly bus: EventBus, private readonly clock: Clock) {}
 
   @Public() @Post('whatsapp')
   async whatsapp(@Body() body: any, @Query('token') token: string) {
-    if (!process.env.WHATSAPP_WEBHOOK_TOKEN || token !== process.env.WHATSAPP_WEBHOOK_TOKEN) fail('forbidden', 'Bad webhook token');
+    if (!process.env.WHATSAPP_WEBHOOK_TOKEN || token !== process.env.WHATSAPP_WEBHOOK_TOKEN) throw new ForbiddenException({ error: 'forbidden', message: 'Bad webhook token' });
     const b = parse(z.object({ from: z.string(), text: z.string().optional(), buttonId: z.string().optional() }), body);
     const user = await this.prisma.user.findFirst({ where: { mobile: b.from, active: true } });
-    if (!user) return { reply: 'This number is not registered.' };
+    if (!user) {
+      // A vendor replying with a date commits the return date of their open challan (SPEC §8.8).
+      const vendor = await this.prisma.vendor.findFirst({ where: { whatsapp: b.from } });
+      const date = b.text ? parseReplyDate(b.text, this.clock.now()) : null;
+      if (vendor && date) {
+        const ch = await this.prisma.jobwork_challan.findFirst({ where: { vendor_id: vendor.id, status: { in: ['sent', 'partially_received'] } }, orderBy: { expected_return: 'asc' } });
+        if (!ch) return { reply: 'You have no open challans with us.' };
+        await this.prisma.tx(async (tx) => {
+          await tx.jobwork_challan.update({ where: { id: ch.id }, data: { expected_return: d(date) } });
+          const due = new Date(`${date}T17:00:00+05:30`);
+          await tx.task.updateMany({ where: { entity_id: ch.id, type: 'jobwork_return', status: { in: ['open', 'acknowledged'] } }, data: { due_at: due, next_reminder_at: due } });
+          await this.bus.emit(tx, { type: 'jobwork_challan.return_date_committed', companyId: ch.company_id, plantId: ch.plant_id, entityType: 'jobwork_challan', entityId: ch.id, payload: { doc_no: ch.doc_no, vendor_name: vendor.name, date, text: b.text!.slice(0, 200) } });
+        });
+        return { reply: `Thank you. ${ch.doc_no} expected back on ${date}.` };
+      }
+      return { reply: 'This number is not registered.' };
+    }
     if (b.buttonId?.startsWith('task:')) {
       const [, taskId, action] = b.buttonId.split(':');
       const t = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId } });
