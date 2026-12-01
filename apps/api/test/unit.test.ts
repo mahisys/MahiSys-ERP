@@ -24,6 +24,10 @@ describe('task engine helpers', () => {
   it('print templates escape HTML and support each/if', () => {
     const html = renderPrint('<b>{{doc}}</b>{{#if irn}}IRN {{irn}}{{/if}}{{#each lines}}[{{@index}}:{{name}}]{{/each}}', { doc: '<x>', irn: 'abc', lines: [{ name: 'A' }, { name: 'B' }] });
     expect(html).toBe('<b>&lt;x&gt;</b>IRN abc[1:A][2:B]');
+    // nested conditions and raw (trusted) HTML
+    expect(renderPrint('{{#if a}}A{{#if b}}B{{/if}}{{#if c}}C{{/if}}!{{/if}}', { a: 1, b: 1, c: 0 })).toBe('AB!');
+    expect(renderPrint('{{#each rows}}{{#if x}}<i>{{x}}</i>{{/if}}{{/each}}', { rows: [{ x: 'p' }, { x: '' }] })).toBe('<i>p</i>');
+    expect(renderPrint('{{{svg}}}|{{svg}}', { svg: '<svg/>' })).toBe('<svg/>|&lt;svg/&gt;');
   });
 });
 

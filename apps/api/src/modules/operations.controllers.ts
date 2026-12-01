@@ -33,6 +33,8 @@ import { AuthService } from './platform/auth.service';
 import { fail } from '../common/errors';
 import { ImportKind, ImportService, TEMPLATES } from './imports/import.service';
 import { NotesService } from './finance/notes.service';
+import { InvoicePrintService } from './print/invoice-print.service';
+import { AuditService } from './platform/audit.service';
 import { CapaService } from './quality/capa.service';
 import { RfqService } from './purchase/rfq.service';
 import { DATASETS, ReportService } from './reports/report.service';
@@ -724,7 +726,23 @@ export class MaintenanceController {
 // ───────────── Dispatch & e-invoice ─────────────
 @Controller('dispatch')
 export class DispatchController {
-  constructor(readonly prisma: PrismaService, private readonly dispatch: DispatchService, private readonly einvoice: EinvoiceService) {}
+  constructor(readonly prisma: PrismaService, private readonly dispatch: DispatchService, private readonly einvoice: EinvoiceService, private readonly printer: InvoicePrintService, private readonly audit: AuditService) {}
+
+  /**
+   * Tax invoice / credit note as PDF (server-side HTML → PDF from the print template).
+   * Blocked without an IRN when e-invoicing applies, unless the user holds invoice:print_without_irn.
+   * ?copy=original|duplicate|triplicate sets the copy label printed on top.
+   */
+  @Get('invoices/:id/pdf') @Permission('invoice', 'print')
+  async pdf(@Param('id') id: string, @Query('copy') copy: string | undefined, @Res() res: any) {
+    await this.dispatch.assertPrintable(id, !!can(actor(), 'invoice', 'print_without_irn'));
+    const label = { duplicate: 'DUPLICATE FOR TRANSPORTER', triplicate: 'TRIPLICATE FOR SUPPLIER' }[copy ?? ''] ?? 'ORIGINAL FOR RECIPIENT';
+    const { pdf, docNo } = await this.printer.pdfBuffer(id, { copyLabel: label });
+    await this.prisma.tx((tx) => this.audit.record(tx, 'invoice', id, 'print', undefined, { copy: label, bytes: pdf.length }));
+    res.setHeader('content-type', 'application/pdf');
+    res.setHeader('content-disposition', `inline; filename="${docNo.replace(/[^\w-]+/g, '-')}.pdf"`);
+    res.send(pdf);
+  }
 
   @Get('ready') @Permission('invoice', 'view')
   ready(@Query('plant_id') plantId: string) {
@@ -988,7 +1006,7 @@ export class WebhookController {
 @Controller('portal')
 @Realm('customer', 'vendor')
 export class PortalController {
-  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly rfqSvc: RfqService, private readonly capa: CapaService, private readonly quality: QualityService, @Inject(STORAGE) private readonly storage: StorageAdapter, private readonly bus: EventBus) {}
+  constructor(private readonly prisma: PrismaService, private readonly purchase: PurchaseService, private readonly rfqSvc: RfqService, private readonly capa: CapaService, private readonly quality: QualityService, @Inject(STORAGE) private readonly storage: StorageAdapter, private readonly bus: EventBus, private readonly printSvc: InvoicePrintService) {}
 
   private customer() {
     const a = actor();
@@ -1000,6 +1018,18 @@ export class PortalController {
     const a = actor();
     if (a.realm !== 'vendor') fail('forbidden', 'Vendor portal only');
     return a;
+  }
+
+  /** Customer downloads their own invoice / credit note PDF (only once it is a valid tax document). */
+  @Get('invoices/:id/pdf')
+  async invoicePdf(@Param('id') id: string, @Res() res: any) {
+    const a = this.customer();
+    const inv = await this.prisma.invoice.findFirstOrThrow({ where: { id, company_id: a.companyId, customer_id: a.partyId!, status: 'saved' } });
+    if (inv.einvoice_status !== 'generated' && inv.einvoice_status !== 'not_applicable') fail('irn_required', 'This document is not available until its IRN is generated');
+    const { pdf, docNo } = await this.printSvc.pdfBuffer(inv.id);
+    res.setHeader('content-type', 'application/pdf');
+    res.setHeader('content-disposition', `inline; filename="${docNo.replace(/[^\w-]+/g, '-')}.pdf"`);
+    res.send(pdf);
   }
 
   /** Customer statement: invoices and credit notes with running balance, plus receipts. */

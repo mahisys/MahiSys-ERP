@@ -23,3 +23,4 @@ export * from './scheduling';
 export * from './vendorRating';
 export * from './quality';
 export * from './jobwork';
+export * from './words';

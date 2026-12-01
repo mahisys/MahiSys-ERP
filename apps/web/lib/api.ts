@@ -136,6 +136,13 @@ export async function postCsv(path: string, body: unknown, filename: string) {
 }
 
 /** Download `format=csv` of a list endpoint as a file (Excel opens CSV directly). */
+/** GET a binary document (e.g. an invoice PDF) with the session token; errors come back as ApiError. */
+export async function apiBlob(path: string, query?: Query): Promise<Blob> {
+  const res = await raw(`${path}${qs(query)}`, { headers: headers(false) });
+  if (!res.ok) throw await toError(res);
+  return res.blob();
+}
+
 export async function downloadCsv(path: string, query: Query, filename: string) {
   const res = await raw(`${path}${qs({ ...query, page: 1, pageSize: CSV_MAX_ROWS, format: 'csv' })}`, { headers: headers(false) });
   if (!res.ok) throw await toError(res);

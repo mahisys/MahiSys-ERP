@@ -23,7 +23,9 @@
     "cookie-parser": "1.4.7",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.1",
-    "zod": "3.24.1"
+    "zod": "3.24.1",
+    "playwright-core": "1.47.2",
+    "qrcode-generator": "1.4.4"
   },
   "devDependencies": {
     "@types/cookie-parser": "1.4.8",
@@ -40,9 +42,18 @@
   "jest": {
     "preset": "ts-jest",
     "testEnvironment": "node",
-    "roots": ["<rootDir>/test"],
+    "roots": [
+      "<rootDir>/test"
+    ],
     "testTimeout": 60000,
     "globalSetup": "<rootDir>/test/global-setup.ts",
-    "transform": { "^.+\\.ts$": ["ts-jest", { "isolatedModules": true }] }
+    "transform": {
+      "^.+\\.ts$": [
+        "ts-jest",
+        {
+          "isolatedModules": true
+        }
+      ]
+    }
   }
 }

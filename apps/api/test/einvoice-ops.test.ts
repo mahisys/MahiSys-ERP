@@ -35,6 +35,28 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(inv.einvoice.ack_no).toBeTruthy();
   });
 
+  it('invoice PDF: GST tax invoice with IRN, QR, HSN summary and amount in words', async () => {
+    const inv = await c.prisma.invoice.findFirstOrThrow({ where: { doc_no: 'INV/26-27/01127' } });
+    const { InvoicePrintService } = await import('../src/modules/print/invoice-print.service');
+    const html = await c.app.get(InvoicePrintService).html(inv.id);
+    const e = await c.prisma.einvoice.findUniqueOrThrow({ where: { doc_id: inv.id } });
+    expect(html).toContain('Tax Invoice');
+    expect(html).toContain(e.irn!);
+    expect(html).toContain('<svg');
+    expect(html).toContain('84834000'); // HSN
+    expect(html).toContain('Rupees Five Thousand Three Hundred Ten Only'); // 10 × ₹450 + 18% = ₹5,310
+    expect(html).not.toMatch(/\{\{/); // every merge field resolved
+    const { chromiumPath } = await import('../src/modules/print/pdf.service');
+    if (chromiumPath()) {
+      const r = await c.as('dispatch_clerk').get(`/dispatch/invoices/${inv.id}/pdf?copy=duplicate`).buffer(true).parse((res, cb) => { const d: Buffer[] = []; res.on('data', (x: Buffer) => d.push(x)); res.on('end', () => cb(null, Buffer.concat(d))); });
+      expect(r.status).toBe(200);
+      expect(r.headers['content-type']).toBe('application/pdf');
+      expect((r.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+      expect((r.body as Buffer).length).toBeGreaterThan(10000);
+    }
+    expect((await c.as('operator').get(`/dispatch/invoices/${inv.id}/pdf`)).status).toBe(403);
+  });
+
   it('GSP timeout leaves invoice pending (print blocked) and a retry succeeds without a duplicate IRN', async () => {
     const next = 'INV/26-27/01128';
     c.gsp.script.set(next, ['timeout']);
@@ -43,6 +65,7 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(r.einvoice.status).toBe('pending');
     expect(r.invoice.einvoice_status).toBe('pending');
     expect((await c.as('dispatch_clerk').get(`/dispatch/invoices/${r.invoice.id}/print`)).status).toBe(422);
+    expect((await c.as('dispatch_clerk').get(`/dispatch/invoices/${r.invoice.id}/pdf`)).status).toBe(422);
     await c.drain();
     expect(await c.prisma.task.count({ where: { entity_id: r.invoice.id, type: 'invoice_without_irn', status: 'open' } })).toBe(1);
     c.clock.advanceMinutes(2);

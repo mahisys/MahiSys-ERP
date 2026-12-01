@@ -2,6 +2,7 @@ import * as argon2 from 'argon2';
 import { computeGstinChecksum } from '@mahisys/domain';
 import { PrismaClient } from '@prisma/client';
 import { GROUPS, LEDGERS, PERMISSIONS, ROLES, RULES, SERIES, SETTINGS, SLA } from './config';
+import { INVOICE_TEMPLATE } from './templates';
 
 /**
  * Demo company used by all tests and by sales demos (SPEC §15).
@@ -240,12 +241,8 @@ export async function seedMasters(prisma: PrismaClient, opts: { password?: strin
     { company_id: c, name: 'TDS deposit (November)', category: 'tds', due_date: D('2026-12-07'), owner_role: 'accountant' },
   ] });
   await prisma.licence.createMany({ data: [{ company_id: c, name: 'Factory licence', number: 'FL/PUNE/2024/1182', expiry_date: D('2027-03-31'), owner_role: 'hr_admin' }, { company_id: c, name: 'Pollution consent to operate', expiry_date: D('2027-01-15'), owner_role: 'plant_head' }] });
-  await prisma.print_template.create({
-    data: {
-      company_id: c, doc_type: 'invoice', name: 'Tax invoice (default)', is_default: true,
-      html: '<h1>Tax Invoice {{doc_no}}</h1><p>{{customer.name}}</p>{{#if irn}}<p>IRN {{irn}}</p>{{/if}}<table>{{#each lines}}<tr><td>{{@index}}</td><td>{{description}}</td><td>{{hsn}}</td><td>{{qty}}</td><td>{{rate}}</td></tr>{{/each}}</table>',
-    },
-  });
+  // Default print template for tax invoices / credit notes (editable per customer, SPEC §5).
+  await prisma.print_template.create({ data: { company_id: c, doc_type: 'invoice', name: 'Tax invoice (default)', is_default: true, html: INVOICE_TEMPLATE } });
   // Demo custom field (SPEC §5) on sales orders
   await prisma.field_definition.create({ data: { company_id: c, entity_type: 'customer', key: 'industry', label: 'Industry', type: 'dropdown', options: { values: ['Pumps', 'Tractors', 'Auto', 'Other'] } } });
 

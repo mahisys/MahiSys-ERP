@@ -37,6 +37,12 @@ importers:
       cookie-parser:
         specifier: 1.4.7
         version: 1.4.7
+      playwright-core:
+        specifier: 1.47.2
+        version: 1.47.2
+      qrcode-generator:
+        specifier: 1.4.4
+        version: 1.4.4
       reflect-metadata:
         specifier: 0.2.2
         version: 0.2.2
@@ -2398,6 +2404,11 @@ packages:
   pkg-dir@4.2.0:
     resolution: {integrity: sha512-HRDzbaKjC+AOWVXxAU/x54COGeIv9eb+6CkDSQoNTt4XyWoIJvuPsXizxu/Fr23EiekbtZwmh1IcIG/l/a10GQ==}
     engines: {node: '>=8'}
+
+  playwright-core@1.47.2:
+    resolution: {integrity: sha512-3JvMfF+9LJfe16l7AbSmU555PaTl2tPyQsVInqm3id16pdDfvZ8TTZ/pyzmkbDrZTQefyzU7AIHlZqQnxpqHVQ==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   postcss-import@15.1.0:
     resolution: {integrity: sha512-hpr+J05B2FVYUAXHeK1YyI267J/dDDhMU6B6civm8hSY1jYJnBXxzKDKDswzJmtLHryrjhnDjqqp/49t8FALew==}
@@ -5426,6 +5437,8 @@ snapshots:
   pkg-dir@4.2.0:
     dependencies:
       find-up: 4.1.0
+
+  playwright-core@1.47.2: {}
 
   postcss-import@15.1.0(postcss@8.4.49):
     dependencies:

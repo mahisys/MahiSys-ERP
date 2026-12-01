@@ -6,7 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "generate": "prisma generate",
-    "build": "prisma generate && tsc -p tsconfig.json",
+    "build": "prisma generate && tsc -p tsconfig.json && mkdir -p dist/seed/templates && cp src/seed/templates/*.html dist/seed/templates/",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "migrate": "prisma migrate deploy",
     "migrate:dev": "prisma migrate dev",

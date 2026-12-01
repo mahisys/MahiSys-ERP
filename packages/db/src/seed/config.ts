@@ -193,6 +193,7 @@ export const SETTINGS: Array<[string, unknown, boolean, string]> = [
   ['sales.po_compare_tolerance', { rate_percent: 0, qty_percent: 0, delivery_days: 0 }, false, ''],
   ['costing.defaults', { overhead_percent: 10, margin_percent: 15, packing_per_unit_paise: '1500', freight_per_unit_paise: '1000' }, false, ''],
   ['costing.margin_floor_percent', 8, false, ''],
+  ['print.jurisdiction', 'Pune', false, 'Court jurisdiction printed on invoices'],
   ['quality.repeat_defect', { threshold: 3, window_days: 90 }, false, ''],
 ];
 

@@ -52,6 +52,8 @@ import { NotesService } from './modules/finance/notes.service';
 import { CapaService } from './modules/quality/capa.service';
 import { RfqService } from './modules/purchase/rfq.service';
 import { ReportService } from './modules/reports/report.service';
+import { PdfService } from './modules/print/pdf.service';
+import { InvoicePrintService } from './modules/print/invoice-print.service';
 
 /**
  * Modular monolith (SPEC §3.3). One Nest module keeps DI simple; module boundaries are kept
@@ -68,7 +70,7 @@ import { ReportService } from './modules/reports/report.service';
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
     TaskEngine, AuthService, ApprovalService, CustomisationService, EngineeringService, StockService, StoresService, PostingService, ReportsService,
     PurchaseService, QualityService, SalesService, PlanningService, ProductionService, JobworkService, MaintenanceService, DispatchService,
-    EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService, CapaService, RfqService, ReportService, HrmsSyncService,
+    EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService, CapaService, RfqService, ReportService, HrmsSyncService, PdfService, InvoicePrintService,
     // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
     { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
     { provide: MESSAGING_ADAPTERS, useValue: { whatsapp: new MockMessagingAdapter('whatsapp'), email: new MockMessagingAdapter('email'), sms: new MockMessagingAdapter('sms'), push: new MockMessagingAdapter('push') } },

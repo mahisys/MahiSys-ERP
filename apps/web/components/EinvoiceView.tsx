@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Card, CardTitle, DocHeader, EmptyState, FieldBox, KpiCard, Modal, Pill, Row, Stepper, Table, formatDate, formatDayMonth, formatMoney, formatQty, formatTime, humanize, useToast, type Step, type Tone } from '@mahisys/ui';
-import { api, type Paged } from '@/lib/api';
+import { apiBlob, type Paged } from '@/lib/api';
 import { can, istToday, useAction, useApi, useLookup, useMe } from '@/lib/hooks';
 import { Field, Select } from './Field';
 import { QrCode } from './QrCode';
@@ -128,15 +128,21 @@ export function EinvoiceView({ id }: { id: string }) {
             <Button
               variant="primary"
               onClick={async () => {
+                // Open the server-rendered PDF (GST print with IRN and QR) in a new tab.
+                const tab = window.open('', '_blank');
                 try {
-                  await api(`/dispatch/invoices/${id}/print`);
-                  window.print();
+                  const blob = await apiBlob(`/dispatch/invoices/${id}/pdf`);
+                  const url = URL.createObjectURL(blob);
+                  if (tab) tab.location.href = url;
+                  else window.location.href = url;
+                  setTimeout(() => URL.revokeObjectURL(url), 60_000);
                 } catch (ex) {
+                  tab?.close();
                   toast((ex as Error).message, 'bad');
                 }
               }}
             >
-              Print invoice
+              {d.doc_type === 'CRN' ? 'Print credit note' : 'Print invoice'}
             </Button>
           </>
         }

@@ -73,6 +73,13 @@ export function renderPrint(html: string, data: any): string {
   const get = (o: any, p: string) => p.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
   const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   let out = html.replace(/\{\{#each ([\w.]+)\}\}([\s\S]*?)\{\{\/each\}\}/g, (_m, p, body) => ((get(data, p) as any[]) ?? []).map((row, idx) => renderPrint(body, { ...data, ...row, '@index': idx + 1 })).join(''));
-  out = out.replace(/\{\{#if ([\w.]+)\}\}([\s\S]*?)\{\{\/if\}\}/g, (_m, p, body) => (get(data, p) ? renderPrint(body, data) : ''));
+  // Resolve innermost {{#if}} blocks first so nested conditions work; repeat until none remain.
+  const innermostIf = /\{\{#if ([\w.@]+)\}\}((?:(?!\{\{#if )[\s\S])*?)\{\{\/if\}\}/g;
+  for (let i = 0; i < 20 && innermostIf.test(out); i++) {
+    innermostIf.lastIndex = 0;
+    out = out.replace(innermostIf, (_m, p, body) => (get(data, p) ? body : ''));
+  }
+  // {{{field}}} inserts trusted, pre-built HTML (e.g. the QR code SVG); {{field}} is always escaped.
+  out = out.replace(/\{\{\{\s*([\w.@]+)\s*\}\}\}/g, (_m, p) => String(get(data, p) ?? ''));
   return out.replace(/\{\{\s*([\w.@]+)\s*\}\}/g, (_m, p) => esc(get(data, p)));
 }

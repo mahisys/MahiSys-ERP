@@ -109,3 +109,5 @@ Domain package (`packages/domain`, each marked in code): see the list in `packag
 | jest, ts-jest, supertest | api (dev) | Integration tests. Jest instead of vitest because Nest DI needs emitted decorator metadata. |
 | vitest | domain (dev) | Unit tests for the pure domain package. |
 | ts-node | dev | Run scripts (seed, demo data). |
+| playwright-core | api | Server-side HTML → PDF for invoices (SPEC §3.2). Drives an installed Chromium (`CHROMIUM_PATH`) and downloads no browsers. |
+| qrcode-generator | api | Draws the signed e-invoice QR as an inline SVG on the PDF (same library as the web app; no native dependencies). |
