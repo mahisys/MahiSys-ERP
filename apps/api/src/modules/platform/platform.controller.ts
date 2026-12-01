@@ -21,7 +21,7 @@ export class AuthController {
   async login(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
     const b = parse(z.object({ login: z.string().min(3), password: z.string().min(1) }), body);
     const r = await this.auth.login(b.login, b.password, req.ip, req.headers['user-agent']);
-    res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+    res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/' });
     return r;
   }
 
@@ -35,7 +35,7 @@ export class AuthController {
   async verifyOtp(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
     const b = parse(z.object({ mobile: z.string(), code: z.string().length(6) }), body);
     const r = await this.auth.verifyOtp(b.mobile, b.code, req.ip, req.headers['user-agent']);
-    res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+    res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/' });
     return r;
   }
 
@@ -44,7 +44,16 @@ export class AuthController {
     const h: string | undefined = req.headers['authorization'];
     const token = h?.startsWith('Bearer ') ? h.slice(7) : req.cookies?.sid;
     if (token) await this.auth.logout(token);
-    res.clearCookie('sid');
+    res.clearCookie('sid', { path: '/' });
+    return { ok: true };
+  }
+
+  @Post('password')
+  async password(@Body() body: unknown, @Req() req: any) {
+    const b = parse(z.object({ current_password: z.string().min(1), new_password: z.string().min(1) }), body);
+    const h: string | undefined = req.headers['authorization'];
+    const token = h?.startsWith('Bearer ') ? h.slice(7) : req.cookies?.sid;
+    await this.auth.changePassword(actor().userId, b.current_password, b.new_password, token);
     return { ok: true };
   }
 
@@ -183,12 +192,47 @@ export class WorkflowController {
 
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly hrms: HrmsSyncService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly hrms: HrmsSyncService, private readonly authSvc: AuthService) {}
 
   /** Pull employees and the roster for a date from MahiSys HRMS (SPEC §8.13). */
   @Post('hrms/sync') @Permission('setting', 'edit')
   hrmsSync(@Body() body: any) {
     return this.hrms.sync(actor().companyId, parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), body).date);
+  }
+
+  /** Create a staff user with roles per plant (system admin). */
+  @Post('users') @Permission('user', 'create')
+  async createUser(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ name: z.string().min(2), email: z.string().email().optional(), mobile: z.string().regex(/^\d{10}$/).optional(), password: z.string().min(12).optional(), locale: z.enum(['en', 'mr', 'hi']).default('en'), roles: z.array(z.object({ role_code: z.string(), plant_id: uuid.nullable().default(null) })).min(1) }), body);
+    if (!b.email && !b.mobile) fail('login_required', 'Give an email or a mobile number to sign in with', 'email');
+    if (!b.password && !b.mobile) fail('password_required', 'Without a mobile number for OTP, set a password', 'password');
+    const known = await this.prisma.role.findMany({ where: { company_id: a.companyId, code: { in: b.roles.map((r) => r.role_code) } } });
+    if (known.length !== new Set(b.roles.map((r) => r.role_code)).size) fail('unknown_role', 'Unknown role in the list', 'roles');
+    return this.prisma.tx(async (tx) => {
+      const u = await tx.user.create({ data: { company_id: a.companyId, name: b.name, email: b.email?.toLowerCase(), mobile: b.mobile, locale: b.locale, password_hash: b.password ? await AuthService.hash(b.password) : null, role_assignments: { create: b.roles.map((r) => ({ company_id: a.companyId, role_code: r.role_code, plant_id: r.plant_id })) } }, include: { role_assignments: true } });
+      await this.audit.record(tx, 'user', u.id, 'create', undefined, { name: u.name, email: u.email, mobile: u.mobile, roles: b.roles });
+      return { id: u.id, name: u.name, email: u.email, mobile: u.mobile, roles: u.role_assignments.map((r) => ({ role_code: r.role_code, plant_id: r.plant_id })) };
+    });
+  }
+
+  /** Change roles, deactivate, or reset the password of a user (system admin). */
+  @Put('users/:id') @Permission('user', 'edit')
+  async updateUser(@Param('id') id: string, @Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ active: z.boolean().optional(), reset_password: z.string().min(12).optional(), roles: z.array(z.object({ role_code: z.string(), plant_id: uuid.nullable().default(null) })).min(1).optional() }), body);
+    const old = await this.prisma.user.findFirstOrThrow({ where: { id, company_id: a.companyId }, include: { role_assignments: true } });
+    if (id === a.userId && b.active === false) fail('self_deactivate', 'You cannot deactivate yourself');
+    await this.prisma.tx(async (tx) => {
+      if (b.roles) {
+        await tx.role_assignment.deleteMany({ where: { user_id: id } });
+        await tx.role_assignment.createMany({ data: b.roles.map((r) => ({ company_id: a.companyId, user_id: id, role_code: r.role_code, plant_id: r.plant_id })) });
+      }
+      await tx.user.update({ where: { id }, data: { ...(b.active !== undefined ? { active: b.active } : {}), ...(b.reset_password ? { password_hash: await AuthService.hash(b.reset_password) } : {}) } });
+      await this.audit.record(tx, 'user', id, 'update', { active: old.active, roles: old.role_assignments.map((r) => r.role_code) }, { active: b.active, roles: b.roles?.map((r) => r.role_code), password_reset: !!b.reset_password });
+    });
+    if (b.active === false || b.reset_password || b.roles) await this.authSvc.revokeAll(id);
+    return { ok: true };
   }
 
   /** Minimal staff directory for reassigning tasks: name and roles only. */

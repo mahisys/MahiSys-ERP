@@ -17,6 +17,8 @@ packages/db         Prisma schema, SQL migrations with DB-enforced invariants, d
 packages/integrations  Adapters: GSP (e-invoice / e-way bill), WhatsApp/email/SMS, HRMS — with mocks
 packages/ui, packages/i18n  Shared components from design tokens; en / mr / hi catalogues
 design/             Reference screens and app.css tokens
+deploy/docker       Production images (API + worker with Chromium for PDFs; web standalone)
+deploy/gcp          Google Cloud: Cloud Build, provision / deploy / bootstrap scripts, guide
 ```
 
 ## Quick start
@@ -73,6 +75,10 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
   - choose what happens to the goods (QC hold, rejected, or a rate credit with no goods), with a live GST preview;
   - credit notes get their own IRN; debit notes tell the vendor on WhatsApp.
 - Owner dashboard read model and a "Where is SO-2284?" query handler; WhatsApp inbound webhook; customer and vendor portals; compliance calendar.
+
+## Deploying
+
+Google Cloud (Cloud Run, Cloud SQL, Cloud Storage, Secret Manager): see `deploy/gcp/README.md`. To run the production images locally: `docker compose --profile app up --build`.
 
 ## Tests
 

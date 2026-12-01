@@ -78,6 +78,24 @@ export class AuthService {
     return { token, user: { id: u.id, name: u.name, locale: u.locale, realm: u.realm } };
   }
 
+  /** Change own password; every other session of the user is signed out. */
+  async changePassword(userId: string, current: string, next: string, keepToken?: string) {
+    if (next.length < 12) fail('weak_password', 'Use at least 12 characters', 'new_password');
+    if (next === current) fail('same_password', 'Choose a password different from the current one', 'new_password');
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!u.password_hash || !(await argon2.verify(u.password_hash, current))) throw new UnauthorizedException({ error: 'bad_credentials', message: 'Current password is wrong' });
+    await this.prisma.user.update({ where: { id: userId }, data: { password_hash: await AuthService.hash(next) } });
+    await this.prisma.session.deleteMany({ where: { user_id: userId, ...(keepToken ? { NOT: { id: sha(keepToken) } } : {}) } });
+    this.clearCache();
+    await this.prisma.$transaction((tx) => this.audit.record(tx, 'user', userId, 'password_changed'));
+  }
+
+  /** Sign a user out everywhere (deactivation, admin reset). */
+  async revokeAll(userId: string) {
+    await this.prisma.session.deleteMany({ where: { user_id: userId } });
+    this.clearCache();
+  }
+
   async logout(token: string) {
     await this.prisma.session.deleteMany({ where: { id: sha(token) } });
   }

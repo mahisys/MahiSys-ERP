@@ -44,3 +44,34 @@ export function verifyFileToken(token: string, secret: string, now: Date): strin
   if (!fileId || !(Number(exp) > now.getTime())) return null;
   return fileId;
 }
+
+/**
+ * Google Cloud Storage (SPEC §3.2 object storage; Cloud Run has no persistent disk).
+ * Authenticates with Application Default Credentials — on Cloud Run, the service's own
+ * service account — so no key files are deployed. Objects are private; downloads go through
+ * the API's signed, expiring links.
+ */
+export class GcsStorage implements StorageAdapter {
+  private bucketP: Promise<any>;
+  constructor(bucket: string) {
+    this.bucketP = import('@google-cloud/storage').then(({ Storage }) => new Storage().bucket(bucket));
+  }
+  async put(key: string, data: Buffer, mime: string) {
+    const b = await this.bucketP;
+    await b.file(key).save(data, { contentType: mime, resumable: false, metadata: { cacheControl: 'private, no-store' } });
+  }
+  async get(key: string) {
+    const b = await this.bucketP;
+    const [buf] = await b.file(key).download();
+    return buf as Buffer;
+  }
+}
+
+/** Pick the adapter from configuration: STORAGE_ADAPTER=gcs (with GCS_BUCKET) or local disk (FILES_DIR). */
+export function storageFromEnv(env: NodeJS.ProcessEnv, localDir: string): StorageAdapter {
+  if ((env.STORAGE_ADAPTER ?? 'local') === 'gcs') {
+    if (!env.GCS_BUCKET) throw new Error('STORAGE_ADAPTER=gcs needs GCS_BUCKET');
+    return new GcsStorage(env.GCS_BUCKET);
+  }
+  return new LocalDiskStorage(env.FILES_DIR ?? localDir);
+}

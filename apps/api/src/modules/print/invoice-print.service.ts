@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const qrcode = require('qrcode-generator');
-import { amountInWords, formatDate, groupIndian, paiseToDecimalString } from '@mahisys/domain';
+import { amountInWords, formatDate, groupIndian, gstStateName, paiseToDecimalString } from '@mahisys/domain';
 import { PrismaService } from '../../common/prisma.service';
 import { fail } from '../../common/errors';
 import { num } from '../../common/util';
@@ -16,13 +16,7 @@ export const money = (p: bigint) => {
   return `${p < 0n ? '-' : ''}${groupIndian(i)}.${(f ?? '00').padEnd(2, '0')}`;
 };
 
-const STATES: Record<string, string> = {
-  '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh',
-  '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur', '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal',
-  '20': 'Jharkhand', '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat', '26': 'Dadra and Nagar Haveli and Daman and Diu', '27': 'Maharashtra', '29': 'Karnataka',
-  '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman and Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '96': 'Other country', '97': 'Other territory',
-};
-export const stateName = (code: string) => `${STATES[code] ?? 'State'} (${code})`;
+export const stateName = (code: string) => `${gstStateName(code)} (${code})`;
 
 /** QR as an inline SVG (no external fetch); error level M as on e-invoices. */
 export function qrSvg(text: string): string {

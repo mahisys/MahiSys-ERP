@@ -1,5 +1,7 @@
 # Runbook
 
+Production hosting on Google Cloud (Cloud Run, Cloud SQL, Cloud Storage, Secret Manager) is described in `deploy/gcp/README.md`. This file covers local development and day-to-day operations.
+
 ## Local development
 
 You need Node 20+, pnpm 10, Postgres 16 and Redis 7. `docker compose up -d` starts Postgres, Redis and MinIO.
@@ -70,8 +72,10 @@ With `NODE_ENV=production`, the API refuses to start unless these are set:
 
 ## Customer provisioning (single instance per customer)
 
+On Google Cloud, use `deploy/gcp/provision.sh`, `deploy.sh` and `bootstrap.sh` (see `deploy/gcp/README.md`). For a self-hosted single server, follow the steps below.
+
 1. Run `scripts/provision.sh <customer-slug>`. It creates the database and an `.env` with a fresh `SECRETS_KEY`, then applies migrations.
-2. Load masters through the import templates. Do not use the demo seed for a real customer.
+2. Create the company and first admin with `node packages/db/dist/seed/bootstrap.js` (the `BOOTSTRAP_*` variables are listed in that file). Then load masters through the import templates. Never use the demo seed for a real customer.
 3. Set settings with effective dates. Every `needs_verification` setting needs CA sign-off before go-live (SPEC §18 #10).
 4. Configure the GSP and WhatsApp adapters per GSTIN. Credentials are encrypted with `SECRETS_KEY`.
 

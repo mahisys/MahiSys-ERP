@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../../generated/client';
 import { seedMasters } from './masters';
 
 /** `pnpm db:seed` — seeds the demo company into an empty database. */

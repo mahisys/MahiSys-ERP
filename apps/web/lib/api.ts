@@ -4,7 +4,8 @@
  * with credentials: 'include'). Errors come back as {error, message, field?} in plain
  * language and are surfaced as ApiError.message.
  */
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+/** Same origin by default: /api/* is forwarded to the API by app/api/[...path]/route.ts. */
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? '/api').replace(/\/$/, '');
 
 const TOKEN_KEY = 'mahisys.token';
 const USER_KEY = 'mahisys.user';

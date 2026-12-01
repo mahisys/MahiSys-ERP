@@ -10,7 +10,10 @@
 //    locked periods, non-negative stock) live as SQL in the migrations.
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // Generated inside the package so pruned production bundles (pnpm deploy, Docker) carry it.
+  output        = "../generated/client"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {

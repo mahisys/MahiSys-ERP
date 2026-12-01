@@ -9,5 +9,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "echo 'integrations: covered by api tests'"
   },
-  "devDependencies": { "typescript": "5.6.3", "@types/node": "22.10.2" }
+  "devDependencies": {
+    "typescript": "5.6.3",
+    "@types/node": "22.10.2"
+  },
+  "dependencies": {
+    "@google-cloud/storage": "7.14.0"
+  }
 }

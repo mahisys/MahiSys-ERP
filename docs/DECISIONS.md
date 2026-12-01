@@ -39,6 +39,16 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 - **D9. Customisation.** Custom fields are validated server-side against `field_definition`. Formula fields are computed by a small safe arithmetic evaluator, so `eval` is never used. Print templates use a minimal `{{field}}` / `{{#each}}` / `{{#if}}` renderer with HTML escaping.
 - **D10. List framework.** Every list endpoint takes `page`, `pageSize`, `sort`, `q`, `filter` (JSON) and `format=csv`. Sort and filter fields are whitelisted per endpoint.
 
+## Hosting on Google Cloud (owner's decision, 1 Dec 2026)
+
+- **G1. Services.** Cloud Run runs two services per customer: `web` (public) and `api` (internal ingress). The browser only talks to the web origin, and `apps/web/app/api/[...path]/route.ts` forwards `/api/*` to the API. This means no CORS, first-party cookies, and no public API address. Webhooks enter through the same forwarder.
+- **G2. One API instance.** The API runs with min = max = 1 instance and CPU always allocated, because the background worker runs inside it (D5). Moving to BullMQ, or Cloud Scheduler plus Cloud Tasks, would allow horizontal scaling.
+- **G3. Database.** Cloud SQL Postgres 16 in `asia-south1` (data in India), with automated backups, 30-day retention and point-in-time recovery. Each customer has its own database in a shared instance, or a dedicated instance on request.
+- **G4. Files.** Files go to Cloud Storage (`GcsStorage`, Application Default Credentials). Buckets are private, use uniform access and keep versions for 30 days.
+- **G5. Secrets.** Secret Manager holds the database URL, `SECRETS_KEY` and webhook tokens. Nothing secret goes in environment variables or images.
+- **G6. Migrations and bootstrap** run as Cloud Run jobs from the `migrate` image. `bootstrap.js` creates the company and first admin with no demo data.
+- **G7. Images.** The Prisma client is generated inside `@mahisys/db` (`generated/client`), so the pruned `pnpm deploy` bundle used by the API image contains it. CI builds both images and smoke-tests them on every push.
+
 ## Known gaps (to close in hardening, SPEC §16 step 16)
 
 - **Plant scope on document actions.**
@@ -110,4 +120,5 @@ Domain package (`packages/domain`, each marked in code): see the list in `packag
 | vitest | domain (dev) | Unit tests for the pure domain package. |
 | ts-node | dev | Run scripts (seed, demo data). |
 | playwright-core | api | Server-side HTML → PDF for invoices (SPEC §3.2). Drives an installed Chromium (`CHROMIUM_PATH`) and downloads no browsers. |
+| @google-cloud/storage | integrations | Cloud Storage adapter for files on Google Cloud (Cloud Run has no persistent disk). |
 | qrcode-generator | api | Draws the signed e-invoice QR as an inline SVG on the PDF (same library as the web app; no native dependencies). |
