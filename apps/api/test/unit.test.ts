@@ -59,3 +59,12 @@ describe('vendor reply dates', () => {
     expect(parseReplyDate('ok noted', now)).toBeNull();
   });
 });
+
+describe('production config check', () => {
+  it('refuses to start in production without secrets, origin or a real GSP', async () => {
+    const { checkProductionEnv } = await import('../src/main');
+    expect(checkProductionEnv({ NODE_ENV: 'development' })).toEqual([]);
+    expect(checkProductionEnv({ NODE_ENV: 'production', DATABASE_URL: 'x' }).length).toBe(3);
+    expect(checkProductionEnv({ NODE_ENV: 'production', DATABASE_URL: 'x', SECRETS_KEY: 'k'.repeat(44), WEB_ORIGIN: 'https://erp.example', ALLOW_MOCK_ADAPTERS: 'true' })).toEqual([]);
+  });
+});

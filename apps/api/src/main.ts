@@ -6,8 +6,25 @@ import { AppModule } from './app.module';
 import { installBigIntJson } from './common/util';
 import { startWorker } from './worker';
 
+/** Fail fast on missing production configuration (SPEC §14: encrypted secrets, no defaults in prod). */
+export function checkProductionEnv(env = process.env): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const problems: string[] = [];
+  if (!env.DATABASE_URL) problems.push('DATABASE_URL is not set');
+  if (!env.SECRETS_KEY || env.SECRETS_KEY.length < 32) problems.push('SECRETS_KEY must be set (at least 32 characters; e.g. openssl rand -base64 32)');
+  if (!env.WEB_ORIGIN) problems.push('WEB_ORIGIN must list the web app origin(s) for CORS and CSRF');
+  if ((env.GSP_ADAPTER ?? 'mock') === 'mock' && env.ALLOW_MOCK_ADAPTERS !== 'true') problems.push('GSP_ADAPTER is mock: e-invoices would get fake IRNs. Configure a real GSP or set ALLOW_MOCK_ADAPTERS=true for a demo/staging install');
+  return problems;
+}
+
 export async function createApp() {
   installBigIntJson();
+  const problems = checkProductionEnv();
+  if (problems.length) {
+    // eslint-disable-next-line no-console
+    console.error(JSON.stringify({ level: 'fatal', msg: 'refusing to start', problems }));
+    throw new Error(`Production configuration incomplete: ${problems.join('; ')}`);
+  }
   const app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
   app.use(cookieParser());
   app.enableCors({ origin: (process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(','), credentials: true });

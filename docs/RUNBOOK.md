@@ -49,6 +49,14 @@ The API tests reset `TEST_DATABASE_URL` (default `postgresql://mahisys:mahisys@l
   - `StockService.cacheMatchesLedger`, then `rebuildCache` if needed;
   - `NotificationService.flushDigest` at the start of each shift.
 
+## Production configuration
+
+With `NODE_ENV=production`, the API refuses to start unless these are set:
+- `DATABASE_URL`;
+- `SECRETS_KEY`, at least 32 characters (`openssl rand -base64 32`);
+- `WEB_ORIGIN`;
+- a real GSP adapter, or `ALLOW_MOCK_ADAPTERS=true` for a demo or staging install.
+
 ## Health and observability
 
 - `GET /health` checks the database.
