@@ -1052,6 +1052,7 @@ model gate_entry {
   status       String   @default("at_gate") // at_gate | unloaded | closed
   in_at        DateTime @default(now())
   out_at       DateTime?
+  created_at   DateTime @default(now())
   created_by   String?  @db.Uuid
   custom       Json     @default("{}")
 
@@ -1853,6 +1854,7 @@ model breakdown_ticket {
   status      String    @default("open") // open | attended | closed
   spares      Json      @default("[]")
   downtime_entry_id String? @db.Uuid
+  created_at  DateTime  @default(now())
 
   @@unique([company_id, doc_no])
 }

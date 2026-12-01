@@ -14,7 +14,7 @@ import { fail } from '../../common/errors';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(private readonly auth: AuthService, private readonly prisma: PrismaService) {}
 
   @Public() @Post('login')
   async login(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
@@ -50,7 +50,13 @@ export class AuthController {
   @Get('me')
   async me() {
     const a = actor();
-    return { id: a.userId, name: a.name, realm: a.realm, roles: a.roles, permissions: [...a.permissions.entries()].map(([k, scope]) => ({ key: k, scope })) };
+    const [company, plants] = await Promise.all([
+      this.prisma.company.findUnique({ where: { id: a.companyId }, select: { id: true, name: true, einvoice_applicable: true } }),
+      this.prisma.plant.findMany({ where: { company_id: a.companyId }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } }),
+    ]);
+    const allPlants = a.roles.some((r) => r.plantId === null);
+    const myPlants = allPlants ? plants : plants.filter((p) => a.roles.some((r) => r.plantId === p.id));
+    return { id: a.userId, name: a.name, realm: a.realm, roles: a.roles, company, plants: myPlants, permissions: [...a.permissions.entries()].map(([k, scope]) => ({ key: k, scope })) };
   }
 }
 
@@ -177,6 +183,14 @@ export class WorkflowController {
 @Controller('admin')
 export class AdminController {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  /** Minimal staff directory for reassigning tasks: name and roles only. */
+  @Get('users')
+  async users(@Query('role') role?: string) {
+    const a = actor();
+    const rows = await this.prisma.user.findMany({ where: { company_id: a.companyId, realm: 'staff', active: true, ...(role ? { role_assignments: { some: { role_code: role } } } : {}) }, select: { id: true, name: true, role_assignments: { select: { role_code: true, plant_id: true } } }, orderBy: { name: 'asc' } });
+    return rows.map((u) => ({ id: u.id, name: u.name, roles: u.role_assignments.map((r) => r.role_code) }));
+  }
 
   @Get('settings') @Permission('setting', 'view')
   settings() {

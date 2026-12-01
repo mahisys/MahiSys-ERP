@@ -62,11 +62,13 @@ export class ProductionService {
     const ops = await tx.routing_operation.findMany({ where: { routing_id: wo.routing_id! }, orderBy: { seq: 'asc' } });
     const drawing = await tx.drawing_revision.findFirst({ where: { status: 'released', drawing: { item_id: wo.item_id } } });
     for (const [i, o] of ops.entries()) {
+      // Default machine: the first machine of the work centre (planner may move it on the board).
+      const defMachine = o.is_outside ? null : await tx.machine.findFirst({ where: { work_centre_id: o.work_centre_id, status: { not: 'down' } }, orderBy: { code: 'asc' } });
       const jcNo = await this.series.next(tx, wo.company_id, 'job_card', wo.plant_id, wo.doc_date);
       await tx.job_card.create({
         data: {
           company_id: wo.company_id, plant_id: wo.plant_id, doc_no: jcNo, work_order_id: wo.id, seq: o.seq, operation_name: o.name, work_centre_id: o.work_centre_id,
-          is_outside: o.is_outside, is_inspection_point: o.is_inspection_point, planned_qty: wo.qty, setup_minutes: o.setup_minutes, cycle_minutes: o.cycle_minutes,
+          machine_id: defMachine?.id ?? null, is_outside: o.is_outside, is_inspection_point: o.is_inspection_point, planned_qty: wo.qty, setup_minutes: o.setup_minutes, cycle_minutes: o.cycle_minutes,
           status: i === 0 ? 'ready' : 'pending', drawing_revision_id: drawing?.id, qr_token: randomBytes(12).toString('base64url'),
         },
       });
@@ -267,7 +269,8 @@ export class ProductionService {
     const good = entries.reduce((s, e) => s + num(e.good_qty), 0);
     const total = entries.reduce((s, e) => s + num(e.good_qty) + num(e.reject_qty), 0);
     const ideal = total ? entries.reduce((s, e) => s + num(cards.find((c) => c.id === e.job_card_id)?.cycle_minutes) * (num(e.good_qty) + num(e.reject_qty)), 0) / total : 0;
-    return computeOee({ plannedMinutes: wc.available_minutes_per_day, downtimeMinutes: downtime, idealCycleMinutes: ideal, totalCount: total, goodCount: good });
+    // Downtime can run past the planned window (machine still down); cap it at the plan.
+    return computeOee({ plannedMinutes: wc.available_minutes_per_day, downtimeMinutes: Math.min(downtime, wc.available_minutes_per_day), idealCycleMinutes: ideal, totalCount: total, goodCount: good });
   }
 
   /** Shift-end report to Plant Head / Owner (event drives the notification rule). */

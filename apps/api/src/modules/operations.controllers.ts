@@ -9,7 +9,7 @@ import { z, parse, uuid, dateStr, paise, listQuery } from '../common/zod';
 import { d, istDate } from '../common/util';
 import { Clock } from '../common/clock';
 import { Permission, Public, Realm } from './platform/guards';
-import { listArgs, paged } from './platform/list';
+import { listArgs, paged, withNames } from './platform/list';
 import { StoresService } from './stores/stores.service';
 import { StockService } from './stores/stock.service';
 import { PurchaseService } from './purchase/purchase.service';
@@ -46,7 +46,7 @@ const docList = (model: string, sortable: string[], search: string[], extra?: (a
       where.plant_id = { in: [...new Set(a.roles.map((r: any) => r.plantId))] };
     }
     const m = (this.prisma as any)[model];
-    return paged(lq, () => m.count({ where }), () => m.findMany({ ...args, where }), res);
+    return paged(lq, () => m.count({ where }), async () => withNames(this.prisma, await m.findMany({ ...args, where })), res);
   };
 
 const DOC_SORT = ['doc_no', 'doc_date', 'status', 'created_at', 'plant_id'];
@@ -117,6 +117,24 @@ export class StoresController {
   @Get('stock') @Permission('stock', 'view')
   statement(@Query('as_of') asOf?: string) {
     return this.stock.statement(actor().companyId, asOf ? d(asOf) : undefined);
+  }
+
+  /** Stock by lot with heat number, QC status and age in days (paginated). */
+  @Get('stock/lots') @Permission('stock', 'view')
+  async stockByLot(@Query('page') page = '1', @Query('pageSize') pageSize = '50', @Query('q') q?: string) {
+    const a = actor();
+    const size = Math.min(Number(pageSize) || 50, 500);
+    const off = (Math.max(1, Number(page) || 1) - 1) * size;
+    const like = q ? `%${q}%` : null;
+    const rows: any[] = await this.prisma.$queryRaw`
+      SELECT i.code AS item_code, i.name AS item_name, i.uom, w.code AS warehouse_code, w.kind AS warehouse_kind, l.id AS lot_id, l.lot_no, l.heat_no, l.qc_status,
+             (CURRENT_DATE - MIN(s.doc_date)) AS age_days, SUM(s.qty_in) - SUM(s.qty_out) AS qty, SUM(s.value_in_paise) - SUM(s.value_out_paise) AS value_paise
+        FROM stock_ledger_entry s JOIN item i ON i.id = s.item_id JOIN warehouse w ON w.id = s.warehouse_id LEFT JOIN lot l ON l.id = s.lot_id
+       WHERE s.company_id = ${a.companyId}::uuid AND (${like}::text IS NULL OR i.code ILIKE ${like} OR l.lot_no ILIKE ${like} OR l.heat_no ILIKE ${like})
+       GROUP BY i.code, i.name, i.uom, w.code, w.kind, l.id, l.lot_no, l.heat_no, l.qc_status
+      HAVING SUM(s.qty_in) - SUM(s.qty_out) <> 0
+       ORDER BY i.code, l.lot_no LIMIT ${size} OFFSET ${off}`;
+    return { data: rows.map((r) => ({ ...r, qty: Number(r.qty), age_days: Number(r.age_days), value_paise: BigInt(r.value_paise) })), page: Number(page) || 1, pageSize: size };
   }
 
   @Get('stock/:itemId/lots') @Permission('stock', 'view')
@@ -530,6 +548,13 @@ export class ProductionController {
     for (const e of b.entries) {
       try {
         if (e.kind === 'downtime') results.push({ id: e.client_entry_id, ok: true, r: await this.downtime(e) });
+        else if (e.kind === 'start' || e.kind === 'pause') {
+          // Replays are harmless: starting a running card or pausing a paused one is skipped.
+          const jc = await this.prisma.job_card.findFirstOrThrow({ where: { id: e.job_card_id, company_id: actor().companyId } });
+          const skip = (e.kind === 'start' && jc.status === 'running') || (e.kind === 'pause' && jc.status === 'paused');
+          const r = skip ? { skipped: true } : await this.prisma.tx((tx) => (e.kind === 'start' ? this.production.start(tx, jc.id, e.machine_id) : this.production.pause(tx, jc.id)));
+          results.push({ id: e.client_entry_id, ok: true, r });
+        }
         else results.push({ id: e.client_entry_id, ok: true, r: await this.entry(e) });
       } catch (err: any) {
         results.push({ id: e.client_entry_id, ok: false, error: err?.message });

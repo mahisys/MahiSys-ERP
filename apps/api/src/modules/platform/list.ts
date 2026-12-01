@@ -36,6 +36,27 @@ export function toCsv(rows: any[]): string {
   return [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\n');
 }
 
+/** Adds display names next to party / item ids so list screens need no client-side joins. */
+export async function withNames(prisma: any, rows: any[]): Promise<any[]> {
+  if (!rows.length) return rows;
+  const ids = (k: string) => [...new Set(rows.map((r) => r[k]).filter(Boolean))] as string[];
+  const [vendors, customers, items, machines] = await Promise.all([
+    'vendor_id' in rows[0] ? prisma.vendor.findMany({ where: { id: { in: ids('vendor_id') } }, select: { id: true, name: true } }) : [],
+    'customer_id' in rows[0] ? prisma.customer.findMany({ where: { id: { in: ids('customer_id') } }, select: { id: true, name: true } }) : [],
+    'item_id' in rows[0] ? prisma.item.findMany({ where: { id: { in: ids('item_id') } }, select: { id: true, code: true, name: true } }) : [],
+    'machine_id' in rows[0] ? prisma.machine.findMany({ where: { id: { in: ids('machine_id') } }, select: { id: true, code: true } }) : [],
+  ]);
+  const by = (xs: any[]) => new Map(xs.map((x) => [x.id, x]));
+  const V = by(vendors), C = by(customers), I = by(items), M = by(machines);
+  return rows.map((r) => ({
+    ...r,
+    ...(r.vendor_id !== undefined ? { vendor_name: V.get(r.vendor_id)?.name ?? null } : {}),
+    ...(r.customer_id !== undefined ? { customer_name: C.get(r.customer_id)?.name ?? null } : {}),
+    ...(r.item_id !== undefined ? { item_code: I.get(r.item_id)?.code ?? null, item_name: I.get(r.item_id)?.name ?? null } : {}),
+    ...(r.machine_id !== undefined ? { machine_code: M.get(r.machine_id)?.code ?? null } : {}),
+  }));
+}
+
 export async function paged<T>(q: ListQuery, count: () => Promise<number>, rows: () => Promise<T[]>, res?: any) {
   const [total, data] = await Promise.all([count(), rows()]);
   if (q.format === 'csv' && res) {

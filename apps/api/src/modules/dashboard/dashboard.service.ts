@@ -36,6 +36,15 @@ export class DashboardService implements OnModuleInit {
       pending_approvals: { count: approvals.length },
       machines: Object.fromEntries(machines.map((m) => [m.status, m._count])),
     };
+    // Delivery performance: invoices on or before the order line's delivery date; vendor on-time from ratings.
+    const invLines = await tx.invoice.findMany({ where: { company_id: companyId, doc_type: 'INV', status: 'saved', sales_order_id: { not: null } }, select: { doc_date: true, sales_order_id: true } });
+    const soDates = await tx.sales_order_line.findMany({ where: { sales_order_id: { in: invLines.map((i) => i.sales_order_id!) } }, select: { sales_order_id: true, delivery_date: true } });
+    const onTime = invLines.filter((i) => soDates.filter((l) => l.sales_order_id === i.sales_order_id).every((l) => i.doc_date <= l.delivery_date)).length;
+    const vendors = await tx.vendor.findMany({ where: { company_id: companyId, on_time_percent: { not: null } }, select: { on_time_percent: true } });
+    metrics.delivery = {
+      customer_on_time_percent: invLines.length ? Math.round((onTime / invLines.length) * 1000) / 10 : null,
+      vendor_on_time_percent: vendors.length ? Math.round((vendors.reduce((s, v) => s + num(v.on_time_percent), 0) / vendors.length) * 10) / 10 : null,
+    };
     for (const [key, value] of Object.entries(metrics)) {
       await tx.dashboard_metric.upsert({ where: { company_id_key: { company_id: companyId, key } }, create: { company_id: companyId, key, value: value as any }, update: { value: value as any } });
     }
@@ -48,10 +57,16 @@ export class DashboardService implements OnModuleInit {
     // Production vs plan, last 7 days, from production entries vs job-card plan.
     const since = new Date(this.clock.now().getTime() - 7 * 86400000);
     const entries = await this.prisma.production_entry.findMany({ where: { company_id: companyId, start_at: { gte: since } } });
-    const days: Record<string, { actual: number }> = {};
+    const days: Record<string, { actual: number; plan: number }> = {};
     for (const e of entries) {
       const k = istDate(e.start_at);
-      days[k] = { actual: (days[k]?.actual ?? 0) + num(e.good_qty) };
+      days[k] = { plan: days[k]?.plan ?? 0, actual: (days[k]?.actual ?? 0) + num(e.good_qty) };
+    }
+    // Plan = job-card quantities scheduled to finish that day (from the planning board / release).
+    const planned = await this.prisma.job_card.findMany({ where: { company_id: companyId, is_outside: false, planned_end: { gte: since } }, select: { planned_end: true, planned_qty: true } });
+    for (const j of planned) {
+      const k = istDate(j.planned_end!);
+      days[k] = { actual: days[k]?.actual ?? 0, plan: (days[k]?.plan ?? 0) + num(j.planned_qty) };
     }
     void userId;
     return { metrics: Object.fromEntries(metrics.map((m) => [m.key, m.value])), attention, approvals, production: days };

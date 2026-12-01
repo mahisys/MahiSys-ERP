@@ -193,6 +193,24 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect((await c.prisma.instrument.findUniqueOrThrow({ where: { id: ht.id } })).status).toBe('out_of_service');
   });
 
+  it('UI support: names in lists, default sorts, me with company/plants, users, lot-wise stock, OEE when down, CSV beyond 500', async () => {
+    const pos = ok(await c.as('accountant').get('/dispatch/invoices'));
+    expect(pos.data[0].customer_name).toBe('Norvex Pumps');
+    expect((await c.as('security_gate').get('/stores/gate-entries')).status).toBe(200);
+    expect((await c.as('maintenance_head').get('/maintenance/breakdowns')).status).toBe(200);
+    const me = ok(await c.as('planner').get('/auth/me'));
+    expect(me.company.name).toBe('Precision Components Pvt Ltd');
+    expect(me.plants.map((p: any) => p.code)).toContain('CHAKAN');
+    const users = ok(await c.as('planner').get('/admin/users?role=storekeeper'));
+    expect(users[0].name).toBe('Ganesh More');
+    const lots = ok(await c.as('stores_head').get('/stores/stock/lots?q=GB-01'));
+    expect(lots.data[0].lot_no).toBeTruthy();
+    expect(typeof lots.data[0].age_days).toBe('number');
+    expect((await c.as('plant_head').get(`/production/oee/${c.seed.machines['CNC-2']}?date=2026-12-01`)).status).toBe(200);
+    expect((await c.as('accountant').get('/dispatch/invoices?pageSize=5000')).body.pageSize).toBe(500);
+    expect((await c.as('accountant').get('/dispatch/invoices?pageSize=5000&format=csv')).status).toBe(200);
+  });
+
   it('portal users see only their own records', async () => {
     const { AuthService } = await import('../src/modules/platform/auth.service');
     const u = await c.prisma.user.create({ data: { company_id: c.seed.companyId, name: 'Norvex buyer', email: 'buyer@norvex.example', password_hash: await AuthService.hash('portal123'), realm: 'customer', party_id: c.seed.customers.NORVEX } });
