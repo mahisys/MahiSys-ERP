@@ -83,3 +83,11 @@ Measured on 1 Dec 2026 with 100,000 invoices (Postgres 16, 4 vCPU):
 - the total count runs in under 20 ms.
 
 Repeat measurements in a scratch database, never in a live or demo database.
+
+## Browser end-to-end checks
+
+Start the API and the web app on demo data, then run `pnpm e2e`. The script uses the preinstalled Playwright and checks:
+- owner dashboard and the ask box;
+- every module page renders with no horizontal scroll at 1600 px and 390 px;
+- the trial balance shows as balanced;
+- the operator PWA queues an entry offline and syncs it without duplicates.

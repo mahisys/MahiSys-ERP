@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
@@ -11,6 +13,7 @@
     "db:migrate": "pnpm --filter @mahisys/db migrate",
     "db:seed": "pnpm --filter @mahisys/db seed",
     "dev:api": "pnpm --filter @mahisys/api dev",
-    "dev:web": "pnpm --filter @mahisys/web dev"
+    "dev:web": "pnpm --filter @mahisys/web dev",
+    "e2e": "node e2e/run.mjs"
   }
 }
