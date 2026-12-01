@@ -73,3 +73,13 @@ The API tests reset `TEST_DATABASE_URL` (default `postgresql://mahisys:mahisys@l
 - **Release a held vendor bill:** `POST /purchase/bills/:id/release {note}`.
 - **Retry an IRN by hand:** `POST /dispatch/invoices/:id/retry-irn`. It always checks `getIrnByDoc` first, so a document never gets two IRNs.
 - **Stuck events:** `outbox_event` rows with `attempts > 0` and `last_error` set. Fix the cause; the worker retries up to 10 times. Re-delivery is idempotent through `event_consumption`.
+
+## Performance notes
+
+Migration `20261201150000_list_indexes` adds `(company_id, doc_date DESC)` and `(company_id, status)` indexes on the document tables, partial indexes for open-task timers and the pending outbox, and ledger and stock lookup indexes.
+
+Measured on 1 Dec 2026 with 100,000 invoices (Postgres 16, 4 vCPU):
+- a sorted page at offset 500 runs in 2 ms;
+- the total count runs in under 20 ms.
+
+Repeat measurements in a scratch database, never in a live or demo database.
