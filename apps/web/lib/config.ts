@@ -1,7 +1,6 @@
 /**
- * Install-level labels for the top bar. One instance per customer (SPEC §3.1), so these are
- * deployment configuration. ASSUMPTION: set via env until the API exposes the company and
- * plant (there is no organisation endpoint yet — see report).
+ * Fallback top-bar labels, used only until GET /auth/me (company, plants) has loaded or when
+ * it does not return them. Optional deployment configuration.
  */
 export const COMPANY_NAME = process.env.NEXT_PUBLIC_COMPANY_NAME ?? '';
 export const PLANT_NAME = process.env.NEXT_PUBLIC_PLANT_NAME ?? '';

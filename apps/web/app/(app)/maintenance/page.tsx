@@ -6,7 +6,7 @@ import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
 import { addDaysStr, istToday, useAction, useApi, useLookup } from '@/lib/hooks';
 
-interface Breakdown { id: string; doc_no: string; machine_id: string; reported_at: string; attended_at: string | null; closed_at: string | null; symptom: string; cause: string | null; status: string; downtime_entry_id: string | null }
+interface Breakdown { id: string; doc_no: string; machine_id: string; machine_code?: string | null; reported_at: string; attended_at: string | null; closed_at: string | null; symptom: string; cause: string | null; status: string; downtime_entry_id: string | null }
 interface Pm { id: string; machine_id: string; name: string; basis: string; interval_days: number | null; next_due: string | null; duration_minutes: number; checklist: string[]; last_done_at: string | null }
 interface Tool { id: string; code: string; name: string; kind: string; life_limit: number; life_unit: string; used_life: number; warn_percent: number; status: string }
 interface WorkRow { key: string; asset: string; task: string; type: string; when: string; owner: string; status: { label: string; tone: Tone }; sortAt: string; pick: { kind: 'bd' | 'pm' | 'tool'; id: string } }
@@ -58,7 +58,7 @@ export default function MaintenancePage() {
 
   const bdCols: Column<Breakdown>[] = [
     { key: 'n', header: 'Ticket', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
-    { key: 'm', header: 'Machine', sort: 'machine_id', render: (r) => machines.code(r.machine_id) },
+    { key: 'm', header: 'Machine', sort: 'machine_id', render: (r) => r.machine_code ?? machines.code(r.machine_id) },
     { key: 's', header: 'Symptom', render: (r) => r.symptom },
     { key: 'r', header: 'Reported', sort: 'reported_at', render: (r) => `${formatDate(r.reported_at)} ${formatTime(r.reported_at)}` },
     { key: 'd', header: 'Down for', render: (r) => hm((r.closed_at ? new Date(r.closed_at) : new Date()).getTime() - new Date(r.reported_at).getTime()) },

@@ -1,8 +1,8 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, CardTitle, EmptyState, KpiCard, ListItem, Modal, PageHeader, Pill, Row, StatusPill, Table, Tabs, formatDate, formatMoney, formatQty, formatTime, humanize, type Column } from '@mahisys/ui';
 import { t } from '@mahisys/i18n';
-import { ListCard } from '@/components/ListCard';
+import { ListCard, useDebounced } from '@/components/ListCard';
 import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
 import { istToday, useAction, useApi, useLookup, usePlantId } from '@/lib/hooks';
@@ -12,9 +12,27 @@ interface StockRow { item_id: string; item_code: string; item_name: string; uom:
 interface Grn extends DocRow { vendor_id: string; warehouse_id: string; vendor_invoice_no: string | null }
 interface Gate extends DocRow { direction: 'in' | 'out'; vehicle_no: string; driver_name: string | null; party_type: string | null; party_id: string | null; against_type: string | null; party_doc_no: string | null; in_at: string; out_at: string | null }
 interface Reorder { item_id: string; code?: string; name?: string; qty?: number; reorder_level?: number }
+interface LotRow { item_code: string; item_name: string; uom: string; warehouse_code: string; warehouse_kind: string; lot_id: string | null; lot_no: string | null; heat_no: string | null; qc_status: string | null; age_days: number; qty: number; value_paise: string }
+interface WoDetail { id: string; doc_no: string; materials: { id: string; item_id: string; required_qty: string; issued_qty: string; uom: string }[] }
+
+// ASSUMPTION: a lot untouched for 180 days or more is shown as non-moving.
+const NON_MOVING_DAYS = 180;
+const LOT_PAGE = 10;
+
+function lotStatus(r: LotRow, belowReorder: Set<string>): { label: string; tone: 'g' | 'a' | 'r' | 'c' | 'n' | 'b' } {
+  if (r.qc_status === 'hold' || r.warehouse_kind === 'qc_hold') return { label: 'Awaiting inspection', tone: 'a' };
+  if (r.qc_status === 'rejected' || r.warehouse_kind === 'rejected') return { label: 'Rejected', tone: 'r' };
+  if (r.warehouse_kind === 'at_vendor') return { label: 'At vendor', tone: 'a' };
+  if (r.warehouse_kind === 'fg') return { label: 'Ready to dispatch', tone: 'c' };
+  if (r.warehouse_kind === 'wip') return { label: 'In production', tone: 'b' };
+  if (belowReorder.has(r.item_code)) return { label: 'Below reorder', tone: 'r' };
+  if (r.age_days >= NON_MOVING_DAYS) return { label: 'Non-moving', tone: 'n' };
+  return { label: r.qc_status === 'accepted' ? 'Released' : 'Released', tone: 'g' };
+}
+
 interface Queue { incoming: { id: string; grn: { doc_no: string } }[]; final: unknown[] }
 
-type Tab = 'stock' | 'grns' | 'gate';
+type Tab = 'lots' | 'stock' | 'grns' | 'gate';
 
 const KIND_PILL: Record<string, { label: string; tone: 'g' | 'a' | 'r' | 'c' | 'n' | 'b' }> = {
   stores: { label: 'Released', tone: 'g' },
@@ -50,13 +68,22 @@ function GateEntry({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 
 export default function StoresPage() {
-  const [tab, setTab] = useState<Tab>('stock');
+  const [tab, setTab] = useState<Tab>('lots');
+  const [lotPage, setLotPage] = useState(1);
+  const [lq, setLq] = useState('');
   const [gate, setGate] = useState(false);
   const [q, setQ] = useState('');
   const stock = useApi<StockRow[]>('/stores/stock');
   const reorder = useApi<Reorder[]>('/stores/reorder');
   const grns = useApi<Paged<Grn>>('/stores/grns', { pageSize: 500, sort: '-doc_date' });
   const gates = useApi<Paged<Gate>>('/stores/gate-entries', { pageSize: 20, sort: '-doc_date' });
+  const lotQ = useDebounced(lq);
+  const lots = useApi<{ data: LotRow[] }>('/stores/stock/lots', { page: lotPage, pageSize: LOT_PAGE, q: lotQ || undefined }, { placeholderData: (p) => p });
+  const allLots = useApi<{ data: LotRow[] }>('/stores/stock/lots', { pageSize: 500 });
+  const released = useApi<Paged<WoDetail & DocRow>>('/production/work-orders', { pageSize: 1, sort: 'planned_start', filter: JSON.stringify({ status: ['released', 'in_progress'] }) });
+  const issueWoId = released.data?.data[0]?.id;
+  const issueWo = useApi<WoDetail>(issueWoId ? `/production/work-orders/${issueWoId}` : null);
+  const items = useLookup('item');
   const queue = useApi<Queue>('/quality/queue');
   const ready = useApi<JobCard[]>('/production/job-cards', { status: 'ready' });
   const vendors = useLookup('vendor');
@@ -65,14 +92,17 @@ export default function StoresPage() {
   const k = useMemo(() => {
     const rows = stock.data ?? [];
     const valued = rows.filter((r) => r.warehouse_kind !== 'customer_owned');
-    return { value: valued.reduce((s, r) => s + BigInt(r.value_paise), 0n), items: new Set(rows.map((r) => r.item_id)).size, hold: rows.filter((r) => r.warehouse_kind === 'qc_hold').length };
-  }, [stock.data]);
+    const nonMoving = (allLots.data?.data ?? []).filter((l) => l.age_days >= NON_MOVING_DAYS && l.warehouse_kind !== 'customer_owned').reduce((s, l) => s + BigInt(l.value_paise), 0n);
+    return { value: valued.reduce((s, r) => s + BigInt(r.value_paise), 0n), items: new Set(rows.map((r) => r.item_id)).size, hold: rows.filter((r) => r.warehouse_kind === 'qc_hold').length, nonMoving };
+  }, [stock.data, allLots.data]);
+  const reorderCodes = new Set((reorder.data ?? []).map((r) => r.code ?? '').filter(Boolean));
+  useEffect(() => setLotPage(1), [lotQ]);
   const atGate = (gates.data?.data ?? []).filter((g) => !g.out_at && g.direction === 'in');
   const filtered = (stock.data ?? []).filter((r) => !q || `${r.item_code} ${r.item_name}`.toLowerCase().includes(q.toLowerCase()));
 
   const grnCols: Column<Grn>[] = [
     { key: 'n', header: 'GRN', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
-    { key: 'v', header: 'Vendor', sort: 'vendor_id', render: (r) => vendors.name(r.vendor_id) },
+    { key: 'v', header: 'Vendor', sort: 'vendor_id', render: (r) => r.vendor_name ?? '—' },
     { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
     { key: 'w', header: 'Warehouse', render: (r) => warehouses.name(r.warehouse_id) },
     { key: 'i', header: 'Vendor invoice', render: (r) => r.vendor_invoice_no ?? '—' },
@@ -101,13 +131,43 @@ export default function StoresPage() {
         }
       />
       <Row>
-        <KpiCard label="Stock value" value={formatMoney(k.value, { compact: true })} tone="a" note="Weighted average, from the stock ledger" />
+        <KpiCard label="Stock value" value={formatMoney(k.value, { compact: true })} tone="a" note={`Non-moving ${formatMoney(k.nonMoving, { compact: true })}`} />
         <KpiCard label="Lots on QC hold" value={queue.data?.incoming.length ?? 0} tone="b" note={`${atGate.length} vehicles at gate`} />
         <KpiCard label="Issues pending" value={ready.data?.length ?? 0} tone="b" note="Job cards ready for material" />
         <KpiCard label="Below reorder" value={reorder.data?.length ?? 0} tone={reorder.data?.length ? 'r' : 'g'} note={reorder.data?.length ? 'Indents auto-raised' : 'All above reorder level'} />
       </Row>
-      <Tabs<Tab> tabs={[{ key: 'stock', label: 'Stock statement' }, { key: 'grns', label: 'GRNs' }, { key: 'gate', label: 'Gate entries' }]} value={tab} onChange={setTab} />
+      <Tabs<Tab> tabs={[{ key: 'lots', label: 'Stock by lot' }, { key: 'stock', label: 'Stock by item' }, { key: 'grns', label: 'GRNs' }, { key: 'gate', label: 'Gate entries' }]} value={tab} onChange={setTab} />
       <Row style={{ flex: 1 }}>
+        {tab === 'lots' && (
+          <Card flex={3}>
+            <div className="ct" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <span>Stock by lot</span>
+              <input className="inp" style={{ width: 200, padding: '6px 10px', fontSize: 13, fontFamily: 'Inter' }} value={lq} onChange={(e) => setLq(e.target.value)} placeholder="Item, lot or heat no." aria-label="Search lots" />
+            </div>
+            <Table
+              rowKey={(r) => `${r.item_code}-${r.warehouse_code}-${r.lot_id ?? 'none'}`}
+              rows={lots.data?.data ?? []}
+              empty={<EmptyState title={lots.isLoading ? 'Loading…' : 'No stock'} />}
+              columns={[
+                { key: 'i', header: 'Item', render: (r) => <b>{r.item_name}</b> },
+                { key: 'l', header: 'Lot / heat no.', render: (r) => r.heat_no ?? r.lot_no ?? '—' },
+                { key: 'b', header: 'Bin', render: (r) => (r.warehouse_kind === 'qc_hold' ? 'QC hold' : r.warehouse_kind === 'at_vendor' ? 'At vendor' : r.warehouse_code) },
+                { key: 'q', header: 'Stock', num: true, render: (r) => formatQty(r.qty, r.uom) },
+                { key: 'a', header: 'Age', render: (r) => `${r.age_days} d` },
+                { key: 's', header: 'Status', render: (r) => { const p = lotStatus(r, reorderCodes); return <Pill tone={p.tone}>{p.label}</Pill>; } },
+              ]}
+            />
+            {(lotPage > 1 || (lots.data?.data.length ?? 0) === LOT_PAGE) && (
+              <div className="pager">
+                <span>Page {lotPage}</span>
+                <span className="btns">
+                  <button className="btn sm" disabled={lotPage <= 1} onClick={() => setLotPage((p) => p - 1)}>Previous</button>
+                  <button className="btn sm" disabled={(lots.data?.data.length ?? 0) < LOT_PAGE} onClick={() => setLotPage((p) => p + 1)}>Next</button>
+                </span>
+              </div>
+            )}
+          </Card>
+        )}
         {tab === 'stock' && (
           <Card flex={3}>
             <div className="ct" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -142,6 +202,22 @@ export default function StoresPage() {
           {(queue.data?.incoming ?? []).slice(0, 4).map((l) => (
             <ListItem key={l.id} title={l.grn.doc_no} subtitle="Cannot be issued until released" right={<Pill tone="a">QC hold</Pill>} />
           ))}
+          {issueWo.data && (
+            <>
+              <div className="ct" style={{ marginTop: 14 }}>{`Issue list — ${issueWo.data.doc_no}`}</div>
+              {issueWo.data.materials.filter((m) => Number(m.required_qty) > Number(m.issued_qty)).map((m) => {
+                const avail = (stock.data ?? []).filter((s) => s.item_id === m.item_id && s.warehouse_kind === 'stores').reduce((a, s) => a + s.qty, 0);
+                const need = Number(m.required_qty) - Number(m.issued_qty);
+                const lot = (allLots.data?.data ?? []).filter((l) => l.item_code === items.code(m.item_id) && l.warehouse_kind === 'stores').sort((a, b) => b.age_days - a.age_days)[0];
+                return (
+                  <div key={m.id}>
+                    <ListItem title={items.name(m.item_id)} subtitle={lot ? `Lot ${lot.heat_no ?? lot.lot_no} · oldest first` : 'No released lot'} right={<b>{formatQty(need, m.uom)}</b>} />
+                    {avail < need && <div className="note pr" style={{ marginTop: 6 }}>Only {formatQty(avail, m.uom)} available. Planner is informed.</div>}
+                  </div>
+                );
+              })}
+            </>
+          )}
           {(reorder.data ?? []).length > 0 && <div className="note pr" style={{ marginTop: 10 }}>{reorder.data!.length} items below reorder level. Indents are raised automatically.</div>}
         </Card>
       </Row>

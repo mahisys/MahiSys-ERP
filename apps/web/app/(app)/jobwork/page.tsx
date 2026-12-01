@@ -49,7 +49,7 @@ export default function JobWorkPage() {
   const onLoaded = useCallback((rows: Challan[]) => setSel((s) => s ?? rows[0]?.id ?? null), []);
   const cols: Column<Challan>[] = [
     { key: 'n', header: 'Challan', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
-    { key: 'v', header: 'Vendor · process', sort: 'vendor_id', render: (r) => `${vendors.name(r.vendor_id)} · ${r.process.toLowerCase()}` },
+    { key: 'v', header: 'Vendor · process', sort: 'vendor_id', render: (r) => `${r.vendor_name ?? '—'} · ${r.process.toLowerCase()}` },
     { key: 'd', header: 'Sent', sort: 'doc_date', render: (r) => formatDayMonth(r.doc_date) },
     { key: 'e', header: 'Due back', sort: 'expected_return', render: (r) => formatDayMonth(r.expected_return) },
     {

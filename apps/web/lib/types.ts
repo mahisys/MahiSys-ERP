@@ -36,6 +36,7 @@ export interface DashboardData {
     receivables_overdue?: { paise: Paise; invoices: number; oldest_days: number };
     pending_approvals?: { count: number };
     machines?: Record<string, number>;
+    delivery?: { customer_on_time_percent: number | null; vendor_on_time_percent: number | null };
   };
   attention: Task[];
   approvals: Task[];
@@ -49,6 +50,12 @@ export interface DocRow {
   status: string;
   plant_id: string;
   created_at?: string;
+  /** Names the API adds next to the ids on every document list. */
+  vendor_name?: string | null;
+  customer_name?: string | null;
+  item_code?: string | null;
+  item_name?: string | null;
+  machine_code?: string | null;
 }
 
 export interface SalesOrder extends DocRow {

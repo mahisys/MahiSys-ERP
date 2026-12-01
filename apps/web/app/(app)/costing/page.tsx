@@ -69,13 +69,13 @@ export default function CostingPage() {
     <>
       <PageHeader
         title={c ? `Job cost · ${c.doc_no}` : 'Job cost'}
-        sub={wo ? [items.name(wo.item_id), formatQty(wo.qty, wo.uom), so.data ? `${so.data.order.doc_no} ${customers.name(so.data.order.customer_id)}` : null, humanize(wo.status).toLowerCase(), wo.status === 'closed' ? 'posted to the general ledger' : null].filter(Boolean).join(' · ') : 'Pick a work order'}
+        sub={wo ? [wo.item_name ?? items.name(wo.item_id), formatQty(wo.qty, wo.uom), so.data ? `${so.data.order.doc_no} ${customers.name(so.data.order.customer_id)}` : null, humanize(wo.status).toLowerCase(), wo.status === 'closed' ? 'posted to the general ledger' : null].filter(Boolean).join(' · ') : 'Pick a work order'}
         actions={
           <>
             <select className="inp" style={{ width: 220 }} aria-label="Work order" value={woId ?? ''} onChange={(e) => router.replace(`/costing?wo=${e.target.value}`)}>
               {(wos.data?.data ?? []).map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.doc_no} · {items.name(w.item_id)}
+                  {w.doc_no} · {w.item_name ?? items.name(w.item_id)}
                 </option>
               ))}
             </select>

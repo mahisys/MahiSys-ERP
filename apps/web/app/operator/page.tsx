@@ -9,7 +9,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Pill, formatQty, humanize, useToast, type Tone } from '@mahisys/ui';
 import { LOCALES, isLocale, translator, type Locale } from '@mahisys/i18n';
 import { api, getSessionUser, getToken, post, ApiError } from '@/lib/api';
-import { OfflineQueue, idbStore, memoryStore, isNetworkFailure } from '@/lib/offlineQueue';
+import { OfflineQueue, idbStore, memoryStore } from '@/lib/offlineQueue';
 import type { JobCard } from '@/lib/types';
 
 interface QrResult { job_card: JobCard & { work_order: { doc_no: string; item_id: string; qty: string }; rework_qty?: string }; item: { code: string; name: string; uom: string }; drawing: { number: string; revision: string; file_id: string | null } | null }
@@ -177,14 +177,21 @@ function Operator() {
   const jc = data?.job_card;
 
   async function action(kind: 'start' | 'pause') {
-    if (!jc) return;
+    if (!jc || !data) return;
     setBusy(true);
     try {
-      await post(`/production/job-cards/${jc.id}/${kind}`, {});
-      toast(tr(kind === 'start' ? 'operator.started' : 'operator.paused'), 'ok');
-      await load(jc.qr_token);
+      const r = await queue.submit(kind, { job_card_id: jc.id, machine_id: jc.machine_id ?? undefined }, (p) => post(`/production/job-cards/${jc.id}/${kind}`, p));
+      if (r.queued) {
+        // Offline: show the new state now; the queued start/pause syncs later (idempotent).
+        toast(tr('common.error.network'), 'info');
+        setData({ ...data, job_card: { ...jc, status: kind === 'start' ? 'running' : 'paused' } });
+        await refreshPending();
+      } else {
+        toast(tr(kind === 'start' ? 'operator.started' : 'operator.paused'), 'ok');
+        await load(jc.qr_token);
+      }
     } catch (e) {
-      toast(isNetworkFailure(e) ? tr('common.error.network') : (e as Error).message, 'bad');
+      toast((e as Error).message, 'bad');
     } finally {
       setBusy(false);
     }

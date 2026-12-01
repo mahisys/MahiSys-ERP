@@ -61,7 +61,7 @@ export default function ProductionPage() {
 
   const woCols: Column<WorkOrder>[] = [
     { key: 'n', header: 'Work order', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
-    { key: 'i', header: 'Item', sort: 'item_id', render: (r) => items.name(r.item_id) },
+    { key: 'i', header: 'Item', sort: 'item_id', render: (r) => r.item_name ?? '—' },
     { key: 'q', header: 'Good / planned', num: true, render: (r) => `${formatQty(r.good_qty)} / ${formatQty(r.qty, r.uom)}` },
     { key: 'ps', header: 'Planned start', sort: 'planned_start', render: (r) => formatDate(r.planned_start) },
     { key: 's', header: 'Status', sort: 'status', render: (r) => (r.status === 'draft' && can(me.data, 'work_order', 'approve') ? <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><StatusPill status={r.status} /><Button small variant="primary" onClick={(e) => { e.stopPropagation(); release.mutate(r.id); }}>Release</Button></span> : <StatusPill status={r.status} />) },

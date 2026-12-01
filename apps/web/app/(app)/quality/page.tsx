@@ -72,7 +72,7 @@ export default function QualityPage() {
   const ncr = (ncrs.data?.data ?? []).find((n) => n.id === sel) ?? k.open[0];
   const ncrCols: Column<Ncr>[] = [
     { key: 'n', header: 'NCR', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
-    { key: 'i', header: 'Item', render: (r) => items.name(r.item_id) },
+    { key: 'i', header: 'Item', render: (r) => r.item_name ?? '—' },
     { key: 'd', header: 'Defect', render: (r) => r.defect },
     { key: 'q', header: 'Qty', num: true, render: (r) => formatQty(r.qty) },
     { key: 'c', header: 'Cost ₹', num: true, render: (r) => formatMoney(r.cost_paise, { plain: true }) },
@@ -114,8 +114,8 @@ export default function QualityPage() {
         <DarkPanel tag={ncr ? `${ncr.doc_no} ${ncr.disposition ? 'CLOSED' : 'OPENED'}` : 'NCR'} title={ncr ? ncr.defect : 'No NCR selected'} flex={2}>
           {ncr ? (
             <>
-              <AttentionItem>{`${items.name(ncr.item_id)} · ${formatQty(ncr.qty)} on hold. Estimated cost if scrapped: ${formatMoney(ncr.cost_paise)}.`}</AttentionItem>
-              <AttentionItem>{`Raised ${formatDayMonth(ncr.doc_date)} from ${humanize(ncr.source_type).toLowerCase()}${ncr.vendor_id ? ` · vendor ${vendors.name(ncr.vendor_id)}` : ''}.`}</AttentionItem>
+              <AttentionItem>{`${ncr.item_name ?? items.name(ncr.item_id)} · ${formatQty(ncr.qty)} on hold. Estimated cost if scrapped: ${formatMoney(ncr.cost_paise)}.`}</AttentionItem>
+              <AttentionItem>{`Raised ${formatDayMonth(ncr.doc_date)} from ${humanize(ncr.source_type).toLowerCase()}${ncr.vendor_id ? ` · vendor ${ncr.vendor_name ?? vendors.name(ncr.vendor_id)}` : ''}.`}</AttentionItem>
               {ncr.disposition ? (
                 <AttentionItem>{`Disposition: ${humanize(ncr.disposition)}.`}</AttentionItem>
               ) : (

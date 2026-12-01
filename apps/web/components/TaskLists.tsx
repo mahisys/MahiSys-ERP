@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Button, Card, CardTitle, EmptyState, Modal, Pill, formatMoney, formatDayMonth, formatTime, formatDate, humanize } from '@mahisys/ui';
-import { useAction } from '@/lib/hooks';
+import { useAction, useUsers } from '@/lib/hooks';
 import { entityHref, entityTag } from '@/lib/links';
 import type { HomeLists, Task } from '@/lib/types';
 
@@ -22,6 +22,11 @@ export function TaskRow({ task, now, isOwner }: { task: Task; now: Date; isOwner
   const [resched, setResched] = useState(false);
   const [when, setWhen] = useState('');
   const [reason, setReason] = useState('');
+  const [reassign, setReassign] = useState(false);
+  const [anyone, setAnyone] = useState(false);
+  const [who, setWho] = useState('');
+  const [note, setNote] = useState('');
+  const people = useUsers(anyone ? null : task.owner_role, reassign);
   const act = useAction<{ action: string; body?: Record<string, unknown> }>((b) => `/tasks/${task.id}/${b.action}`, {
     body: (b) => b.body ?? {},
     invalidate: ['/home', '/dashboard', '/tasks'],
@@ -52,11 +57,9 @@ export function TaskRow({ task, now, isOwner }: { task: Task; now: Date; isOwner
         <Button small onClick={() => setResched(true)}>
           Reschedule
         </Button>
-        {task.backup_user_id && task.backup_user_id !== task.owner_user_id && (
-          <Button small disabled={act.isPending} onClick={() => act.mutate({ action: 'reassign', body: { user_id: task.backup_user_id, note: 'Reassigned to backup' } })}>
-            Give to backup
-          </Button>
-        )}
+        <Button small onClick={() => { setWho(task.backup_user_id && task.backup_user_id !== task.owner_user_id ? task.backup_user_id : ''); setReassign(true); }}>
+          Reassign
+        </Button>
       </div>
       <Modal
         open={resched}
@@ -77,6 +80,32 @@ export function TaskRow({ task, now, isOwner }: { task: Task; now: Date; isOwner
         <input id={`due-${task.id}`} className="inp" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} style={{ marginBottom: 12 }} />
         <label className="lbl" htmlFor={`why-${task.id}`}>Reason</label>
         <input id={`why-${task.id}`} className="inp" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: material arrives tomorrow" />
+      </Modal>
+      <Modal
+        open={reassign}
+        title="Reassign to a person"
+        onClose={() => setReassign(false)}
+        actions={
+          <Button variant="primary" disabled={!who || act.isPending} onClick={() => act.mutate({ action: 'reassign', body: { user_id: who, note: note || undefined } }, { onSuccess: () => setReassign(false) })}>
+            Reassign
+          </Button>
+        }
+      >
+        <div className="sub" style={{ marginTop: 0, marginBottom: 12 }}>{task.title}</div>
+        <label className="lbl" htmlFor={`who-${task.id}`}>{anyone ? 'Person' : `Person with the ${humanize(task.owner_role).toLowerCase()} role`}</label>
+        <select id={`who-${task.id}`} className="inp" value={who} onChange={(e) => setWho(e.target.value)} style={{ marginBottom: 8 }}>
+          <option value="">{people.isLoading ? 'Loading…' : 'Choose…'}</option>
+          {(people.data ?? []).filter((u) => u.id !== task.owner_user_id).map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.name}{u.id === task.backup_user_id ? ' (backup)' : ''} · {u.roles.map(humanize).join(', ')}
+            </option>
+          ))}
+        </select>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44, fontSize: 13.5 }}>
+          <input type="checkbox" checked={anyone} onChange={(e) => setAnyone(e.target.checked)} /> Show people in every role
+        </label>
+        <label className="lbl" htmlFor={`note-${task.id}`}>Note (optional)</label>
+        <input id={`note-${task.id}`} className="inp" value={note} onChange={(e) => setNote(e.target.value)} />
       </Modal>
     </div>
   );

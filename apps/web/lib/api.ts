@@ -114,11 +114,10 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 
 export const post = <T>(path: string, body: unknown = {}) => api<T>(path, { method: 'POST', body });
 
-/** Download `format=csv` of a list endpoint as a file (Excel opens CSV directly). */
-export async function downloadCsv(path: string, query: Query, filename: string) {
-  const res = await raw(`${path}${qs({ ...query, page: 1, pageSize: 500, format: 'csv' })}`, { headers: headers(false) });
-  if (!res.ok) throw await toError(res);
-  const blob = await res.blob();
+/** Rows per CSV export: the API allows up to 100,000 for `format=csv` (JSON pages cap at 500). */
+export const CSV_MAX_ROWS = 100_000;
+
+function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -127,6 +126,20 @@ export async function downloadCsv(path: string, query: Query, filename: string) 
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** POST a body and save the CSV the endpoint returns (report builder export). */
+export async function postCsv(path: string, body: unknown, filename: string) {
+  const res = await raw(`${path}${qs({ format: 'csv' })}`, { method: 'POST', headers: headers(true), body: JSON.stringify(body) });
+  if (!res.ok) throw await toError(res);
+  saveBlob(await res.blob(), filename);
+}
+
+/** Download `format=csv` of a list endpoint as a file (Excel opens CSV directly). */
+export async function downloadCsv(path: string, query: Query, filename: string) {
+  const res = await raw(`${path}${qs({ ...query, page: 1, pageSize: CSV_MAX_ROWS, format: 'csv' })}`, { headers: headers(false) });
+  if (!res.ok) throw await toError(res);
+  saveBlob(await res.blob(), filename);
 }
 
 export interface Paged<T> {
@@ -140,6 +153,34 @@ export async function login(loginId: string, password: string) {
   const r = await api<{ token: string; user: SessionUser }>('/auth/login', { method: 'POST', body: { login: loginId, password } });
   setSession(r.token, r.user);
   return r;
+}
+
+/** OTP login for shop-floor roles: request a code, then verify it. */
+export function requestOtp(mobile: string) {
+  return api<{ sent: boolean }>('/auth/otp/request', { method: 'POST', body: { mobile } });
+}
+
+export async function verifyOtp(mobile: string, code: string) {
+  const r = await api<{ token: string; user: SessionUser }>('/auth/otp/verify', { method: 'POST', body: { mobile, code } });
+  setSession(r.token, r.user);
+  return r;
+}
+
+/** Upload a browser File as base64 to POST /files, optionally attached to a document. */
+export async function uploadFile(file: File, entityType?: string, entityId?: string) {
+  const data = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+  return api<{ id: string; name: string }>('/files', { method: 'POST', body: { name: file.name, mime: file.type || 'application/octet-stream', data_base64: data, entity_type: entityType, entity_id: entityId } });
+}
+
+/** Open a stored file through its short-lived signed link. */
+export async function openFile(id: string) {
+  const r = await api<{ url: string }>(`/files/${id}/url`);
+  window.open(`${API_URL}${r.url}`, '_blank', 'noopener');
 }
 
 export async function logout() {

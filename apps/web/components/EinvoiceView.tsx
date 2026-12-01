@@ -29,7 +29,7 @@ interface Invoice {
   einvoice: { irn: string | null; ack_no: string | null; ack_dt: string | null; signed_qr: string | null; status: string; error_code: string | null; error_message: string | null; steps: EStep[] | null; payload: unknown; cancelled_at: string | null; cancel_reason: string | null } | null;
   eway_bills: { ewb_no: string; valid_until: string; distance_km: number; vehicle_no: string | null; status: string }[];
 }
-interface ListInv { id: string; doc_no: string; doc_date: string; doc_type: string; customer_id: string; total_paise: string; taxable_paise: string; einvoice_status: string; status: string; created_at: string }
+interface ListInv { id: string; doc_no: string; doc_date: string; doc_type: string; customer_id: string; customer_name?: string | null; total_paise: string; taxable_paise: string; einvoice_status: string; status: string; created_at: string }
 
 const STEP: Record<string, { title: string; sub: string }> = {
   prevalidate: { title: 'Validated', sub: 'GSTIN, HSN, tax and totals' },
@@ -192,7 +192,7 @@ export function EinvoiceView({ id }: { id: string }) {
             selectedKey={id}
             columns={[
               { key: 'n', header: 'Document', render: (r) => <><b>{r.doc_no}</b>{r.doc_type === 'CRN' ? ' credit note' : r.doc_type === 'DBN' ? ' debit note' : ''}</> },
-              { key: 'p', header: 'Party', render: (r) => customers.name(r.customer_id) },
+              { key: 'p', header: 'Party', render: (r) => r.customer_name ?? customers.name(r.customer_id) },
               { key: 'v', header: 'Value ₹', num: true, render: (r) => formatMoney(r.total_paise, { plain: true }) },
               { key: 's', header: 'IRN status', render: (r) => { const p = irnPill(r.einvoice_status); return <Pill tone={p.tone}>{p.label}</Pill>; } },
             ]}

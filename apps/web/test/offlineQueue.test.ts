@@ -73,3 +73,15 @@ describe('offline queue', () => {
     expect(newClientEntryId()).not.toBe(newClientEntryId());
   });
 });
+
+describe('offline start / pause', () => {
+  it('queues a start when offline and syncs it as kind "start"', async () => {
+    const send = vi.fn<SyncSender>(async (entries) => ({ results: entries.map((x) => ({ id: x.client_entry_id as string, ok: true })) }));
+    const q = new OfflineQueue(memoryStore(), send);
+    const r = await q.submit('start', { job_card_id: 'jc-9', machine_id: 'm-1' }, () => Promise.reject(networkDown()));
+    expect(r.queued).toBe(true);
+    await q.sync();
+    expect(send.mock.calls[0][0][0]).toMatchObject({ kind: 'start', job_card_id: 'jc-9', machine_id: 'm-1' });
+    expect(typeof send.mock.calls[0][0][0].client_entry_id).toBe('string');
+  });
+});

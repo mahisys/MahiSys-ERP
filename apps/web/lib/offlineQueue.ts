@@ -6,7 +6,8 @@
  */
 import { ApiError } from './api';
 
-export type QueuedKind = 'entry' | 'downtime';
+/** Production entries, downtime, and job-card start/pause (all idempotent on client_entry_id). */
+export type QueuedKind = 'entry' | 'downtime' | 'start' | 'pause';
 
 export interface QueuedEntry {
   client_entry_id: string;

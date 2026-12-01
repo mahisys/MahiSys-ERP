@@ -76,7 +76,7 @@ export default function SalesPage() {
     };
   }, [orders.data, quotes.data, enquiries.data]);
 
-  const custCol = { key: 'customer', header: 'Customer', render: (r: { customer_id: string }) => customers.name(r.customer_id) };
+  const custCol = { key: 'customer', header: 'Customer', sort: 'customer_id', render: (r: { customer_name?: string | null }) => r.customer_name ?? '—' };
   const soCols: Column<SalesOrder>[] = [
     { key: 'doc_no', header: 'Order', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
     custCol,

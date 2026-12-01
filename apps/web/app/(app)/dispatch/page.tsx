@@ -47,7 +47,6 @@ function DispatchModal({ row, onClose }: { row: Ready | null; onClose: () => voi
 
 export default function DispatchPage() {
   const plantId = usePlantId();
-  const customers = useLookup('customer');
   const items = useLookup('item');
   const [sel, setSel] = useState<string | null>(null);
   const [disp, setDisp] = useState<Ready | null>(null);
@@ -78,7 +77,7 @@ export default function DispatchPage() {
 
   const invCols: Column<Invoice>[] = [
     { key: 'n', header: 'Invoice', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
-    { key: 'c', header: 'Customer', sort: 'customer_id', render: (r) => customers.name(r.customer_id) },
+    { key: 'c', header: 'Customer', sort: 'customer_id', render: (r) => r.customer_name ?? '—' },
     { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
     { key: 'v', header: 'Value ₹', num: true, sort: 'total_paise', render: (r) => formatMoney(r.total_paise, { plain: true }) },
     { key: 'e', header: 'IRN', sort: 'einvoice_status', render: (r) => <Pill tone={r.einvoice_status === 'generated' ? 'g' : r.einvoice_status === 'rejected' ? 'r' : 'a'}>{humanize(r.einvoice_status)}</Pill> },

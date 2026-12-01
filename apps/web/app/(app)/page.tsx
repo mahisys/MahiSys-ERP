@@ -1,12 +1,12 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, Card, CardTitle, DarkPanel, AttentionItem, EmptyState, FieldBox, KpiCard, ListItem, PageHeader, Pill, ProgressBar, Row, formatMoney, formatLongDay, toPaise, useToast } from '@mahisys/ui';
-import { downloadCsv, getSessionUser, post, type Paged } from '@/lib/api';
+import { downloadCsv, getSessionUser, post } from '@/lib/api';
 import { addDaysStr, istToday, useApi, useMe } from '@/lib/hooks';
 import { entityHref, entityTag } from '@/lib/links';
-import type { DashboardData, HomeLists, SalesOrder } from '@/lib/types';
+import type { DashboardData, HomeLists } from '@/lib/types';
 import { TaskLists } from '@/components/TaskLists';
 
 function greeting(now: Date) {
@@ -101,9 +101,6 @@ function OwnerDashboard() {
   const router = useRouter();
   const toast = useToast();
   const dash = useApi<DashboardData>('/dashboard', undefined, { refetchInterval: 60_000 });
-  const invoices = useApi<Paged<{ sales_order_id: string | null; doc_date: string; status: string }>>('/dispatch/invoices', { pageSize: 200, sort: '-doc_date' });
-  const orders = useApi<Paged<SalesOrder>>('/sales/orders', { pageSize: 200, sort: '-doc_date' });
-  const vendors = useApi<Paged<{ on_time_percent: string | null }>>('/masters/vendor', { pageSize: 500, sort: 'code' });
   const m = dash.data?.metrics ?? {};
   const name = getSessionUser()?.name?.split(' ')[0] ?? '';
   const now = new Date();
@@ -111,17 +108,9 @@ function OwnerDashboard() {
   const outputYesterday = dash.data?.production[yesterday];
   const bigApprovals = (dash.data?.approvals ?? []).filter((t) => (toPaise(t.impact_amount_paise) ?? 0n) >= 10_000_000n).length;
 
-  // On-time delivery: share of invoices dated on or before their order's promised date.
-  const onTime = useMemo(() => {
-    const promised = new Map((orders.data?.data ?? []).map((o) => [o.id, o.promised_date]));
-    const inv = (invoices.data?.data ?? []).filter((i) => i.status !== 'cancelled' && i.sales_order_id && promised.get(i.sales_order_id));
-    if (!inv.length) return null;
-    return Math.round((inv.filter((i) => i.doc_date.slice(0, 10) <= String(promised.get(i.sales_order_id!)).slice(0, 10)).length / inv.length) * 100);
-  }, [orders.data, invoices.data]);
-  const vendorOnTime = useMemo(() => {
-    const v = (vendors.data?.data ?? []).map((x) => (x.on_time_percent === null ? null : Number(x.on_time_percent))).filter((x): x is number => x !== null && Number.isFinite(x));
-    return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null;
-  }, [vendors.data]);
+  const pct = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.round(v));
+  const onTime = pct(m.delivery?.customer_on_time_percent);
+  const vendorOnTime = pct(m.delivery?.vendor_on_time_percent);
 
   const machines = m.machines ?? {};
   const attention = dash.data?.attention ?? [];
@@ -142,7 +131,11 @@ function OwnerDashboard() {
       />
       <Row>
         <KpiCard label="Order book" value={formatMoney(m.order_book?.paise, { compact: true })} tone="a" note={m.order_book ? `${m.order_book.open_orders} open orders · ${m.order_book.at_risk} at risk` : undefined} />
-        <KpiCard label="Output yesterday" value={outputYesterday ? outputYesterday.actual.toLocaleString('en-IN') : '0'} unit={outputYesterday?.plan ? `of ${outputYesterday.plan}` : 'good pcs'} tone="g" note={outputYesterday?.plan ? `${Math.round((outputYesterday.actual / outputYesterday.plan) * 100)}% of plan` : 'From production entries'} />
+        {outputYesterday?.plan ? (
+          <KpiCard label="Output yesterday" value={`${Math.round((outputYesterday.actual / outputYesterday.plan) * 100)}%`} unit="of plan" tone="g" note={`${outputYesterday.actual.toLocaleString('en-IN')} of ${outputYesterday.plan.toLocaleString('en-IN')} good pieces`} />
+        ) : (
+          <KpiCard label="Output yesterday" value={(outputYesterday?.actual ?? 0).toLocaleString('en-IN')} unit="good pcs" tone="g" note="No plan booked for the day" />
+        )}
         <KpiCard label="Receivables overdue" value={formatMoney(m.receivables_overdue?.paise, { compact: true })} tone="r" note={m.receivables_overdue ? `${m.receivables_overdue.invoices} invoices · oldest ${m.receivables_overdue.oldest_days} days` : undefined} />
         <KpiCard label="Pending approvals" value={m.pending_approvals?.count ?? 0} tone="b" note={<Link href="#tasks">{bigApprovals} above ₹1 L · tap to review</Link>} />
       </Row>
@@ -180,12 +173,12 @@ function OwnerDashboard() {
           <CardTitle>Delivery performance</CardTitle>
           <div className="li" style={{ border: 'none', paddingBottom: 4 }}>
             <span>On-time delivery</span>
-            <b>{onTime === null ? 'No dispatches yet' : `${onTime}%`}</b>
+            <b>{onTime === null ? '—' : `${onTime}%`}</b>
           </div>
           <ProgressBar percent={onTime ?? 0} label="On-time delivery" tone={onTime !== null && onTime < 80 ? 'amber' : 'default'} />
           <div className="li" style={{ border: 'none', paddingBottom: 4 }}>
             <span>Vendor on-time</span>
-            <b>{vendorOnTime === null ? 'Not rated yet' : `${vendorOnTime}%`}</b>
+            <b>{vendorOnTime === null ? '—' : `${vendorOnTime}%`}</b>
           </div>
           <ProgressBar percent={vendorOnTime ?? 0} label="Vendor on-time" tone={vendorOnTime !== null && vendorOnTime < 85 ? 'amber' : 'default'} />
         </Card>

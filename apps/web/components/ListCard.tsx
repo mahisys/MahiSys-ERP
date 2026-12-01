@@ -13,7 +13,7 @@ export interface ListConfig<T> {
   title: ReactNode;
   path: string;
   columns: Column<T>[];
-  /** Always sent: some endpoints fail without an explicit sort (see report). */
+  /** Initial server-side sort (`field` or `-field`). */
   defaultSort: string;
   searchPlaceholder?: string;
   filter?: Record<string, unknown>;

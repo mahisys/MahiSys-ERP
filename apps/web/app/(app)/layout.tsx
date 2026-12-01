@@ -31,8 +31,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <AppShell
       pathname={pathname}
-      company={COMPANY_NAME || undefined}
-      plant={PLANT_NAME || undefined}
+      company={me.data?.company?.name ?? (COMPANY_NAME || undefined)}
+      plant={(me.data?.plants?.find((p) => p.id === (me.data?.roles.find((r) => r.plantId)?.plantId ?? me.data?.plants?.[0]?.id))?.name ?? PLANT_NAME) || undefined}
       userName={name}
       hasAlerts={alerts}
       onBell={() => router.push('/#tasks')}

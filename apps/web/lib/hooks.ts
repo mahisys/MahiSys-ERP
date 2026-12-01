@@ -57,6 +57,8 @@ export interface Me {
   id: string;
   name: string;
   realm: string;
+  company?: { id: string; name: string; einvoice_applicable: boolean };
+  plants?: { id: string; code: string; name: string }[];
   roles: { role: string; plantId: string | null; warehouseId: string | null }[];
   permissions: { key: string; scope: string }[];
 }
@@ -70,15 +72,17 @@ export function can(me: Me | undefined, resource: string, action: string) {
   return !!me?.permissions.some((p) => p.key === `${resource}:${action}` || p.key === `*:${action}`);
 }
 
-/**
- * The plant the user works in: from a plant-scoped role, else the plant of the first
- * machine (single-plant installs). See report: the API has no plant list endpoint.
- */
+/** The plant the user works in: a plant-scoped role first, else the first plant they can access. */
 export function usePlantId(): string | null {
   const me = useMe();
-  const machines = useLookup('machine');
-  const fromRole = me.data?.roles.find((r) => r.plantId)?.plantId;
-  return fromRole ?? ((machines.rows[0]?.plant_id as string | undefined) ?? null);
+  return me.data?.roles.find((r) => r.plantId)?.plantId ?? me.data?.plants?.[0]?.id ?? null;
+}
+
+export interface StaffUser { id: string; name: string; roles: string[] }
+
+/** People who can take a task (optionally only those holding `role`). */
+export function useUsers(role?: string | null, enabled = true) {
+  return useApi<StaffUser[]>(enabled ? '/admin/users' : null, role ? { role } : undefined, { staleTime: 5 * 60_000 });
 }
 
 /** Today in IST as YYYY-MM-DD. */
