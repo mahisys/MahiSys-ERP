@@ -57,7 +57,15 @@ export function evalFormula(expr: string, scope: Record<string, unknown>): numbe
   };
   const product = (): number => { let v = primary(); while (peek() === '*' || peek() === '/') { const op = next(); const r = primary(); v = op === '*' ? v * r : v / r; } return v; };
   const sum = (): number => { let v = product(); while (peek() === '+' || peek() === '-') { const op = next(); const r = product(); v = op === '+' ? v + r : v - r; } return v; };
-  try { const v = sum(); return Number.isFinite(v) ? Math.round(v * 10000) / 10000 : null; } catch { return null; }
+  // Reject anything the tokenizer did not fully understand (e.g. "process.exit()").
+  if (tokens.join('') !== expr.replace(/\s+/g, '')) return null;
+  try {
+    const v = sum();
+    if (i !== tokens.length) return null;
+    return Number.isFinite(v) ? Math.round(v * 10000) / 10000 : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Print templates: {{field}}, {{#each lines}}…{{/each}}, {{#if field}}…{{/if}}. */

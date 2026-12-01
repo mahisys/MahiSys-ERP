@@ -2,6 +2,7 @@ import { INestApplication, INestApplicationContext } from '@nestjs/common';
 import { EventBus } from './modules/platform/events.service';
 import { TaskEngine } from './modules/platform/task-engine.service';
 import { EinvoiceService } from './modules/dispatch/einvoice.service';
+import { runDailyJobs } from './daily-jobs';
 
 /**
  * Background loop (SPEC §6.2, §10.2, §14): deliver outbox events, run task timers
@@ -15,6 +16,7 @@ export function startWorker(app: INestApplication | INestApplicationContext, int
   const einvoice = app.get(EinvoiceService);
   let busy = false;
   let lastTick = 0;
+  let lastDaily = '';
   const loop = async () => {
     if (busy) return;
     busy = true;
@@ -24,6 +26,13 @@ export function startWorker(app: INestApplication | INestApplicationContext, int
         lastTick = Date.now();
         await engine.tick();
         await einvoice.retryPending();
+        // Daily jobs once per IST day, after 05:30 IST (before shift A).
+        const ist = new Date(Date.now() + 330 * 60000);
+        const day = ist.toISOString().slice(0, 10);
+        if (day !== lastDaily && ist.getUTCHours() * 60 + ist.getUTCMinutes() >= 330) {
+          lastDaily = day;
+          await runDailyJobs(app);
+        }
       }
     } catch (e: any) {
       // eslint-disable-next-line no-console

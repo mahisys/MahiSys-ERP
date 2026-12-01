@@ -1,0 +1,52 @@
+import { INestApplicationContext } from '@nestjs/common';
+import { PrismaService } from './common/prisma.service';
+import { runAsSystem } from './common/context';
+import { FinanceService } from './modules/finance/finance.service';
+import { MaintenanceService } from './modules/maintenance/maintenance.service';
+import { ReportsService } from './modules/accounts/reports.service';
+import { StockService } from './modules/stores/stock.service';
+import { NotificationService } from './modules/platform/notification.service';
+import { EventBus } from './modules/platform/events.service';
+import { Clock } from './common/clock';
+
+/**
+ * Once-a-day jobs per company (SPEC §6.5, §8.12, §8.10, §9.2, §14): MSME and customer payment
+ * reminders, PM due, statutory calendar reminders, digest flush, nightly consistency checks.
+ * Returns a summary so the run can be logged / tested.
+ */
+export async function runDailyJobs(app: INestApplicationContext) {
+  const prisma = app.get(PrismaService);
+  const clock = app.get(Clock);
+  const bus = app.get(EventBus);
+  const out: Record<string, unknown> = {};
+  for (const company of await prisma.company.findMany()) {
+    await runAsSystem(company.id, async () => {
+      const dues = await prisma.tx((tx) => app.get(FinanceService).dailyDues(tx, company.id));
+      const pm = await prisma.tx((tx) => app.get(MaintenanceService).generatePmDue(tx, company.id));
+      // Statutory calendar and licences: reminders at 30, 15, 7 days (SPEC §8.14)
+      const today = new Date(clock.now().toISOString().slice(0, 10) + 'T00:00:00Z');
+      let statutory = 0;
+      await prisma.tx(async (tx) => {
+        const items = await tx.statutory_calendar_item.findMany({ where: { company_id: company.id, status: 'open' } });
+        const lic = await tx.licence.findMany({ where: { company_id: company.id } });
+        for (const x of [...items.map((i) => ({ id: i.id, kind: 'statutory_calendar_item', name: i.name, due: i.due_date, owner: i.owner_role })), ...lic.map((l) => ({ id: l.id, kind: 'licence', name: l.name, due: l.expiry_date, owner: l.owner_role }))]) {
+          const days = Math.round((x.due.getTime() - today.getTime()) / 86400000);
+          if ([30, 15, 7].includes(days)) {
+            await bus.emit(tx, { type: 'compliance.due', companyId: company.id, entityType: x.kind, entityId: x.id, payload: { name: x.name, days_left: days, owner_role: x.owner } });
+            statutory++;
+          }
+        }
+      });
+      await prisma.tx((tx) => app.get(NotificationService).flushDigest(tx, company.id));
+      const invariants = await app.get(ReportsService).invariants(company.id);
+      const stockCache = await app.get(StockService).cacheMatchesLedger(company.id);
+      if (!stockCache) await app.get(StockService).rebuildCache(company.id);
+      if (!invariants.ok) {
+        // eslint-disable-next-line no-console
+        console.error(JSON.stringify({ level: 'error', msg: 'accounting invariants failed', company: company.id, invariants }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+      }
+      out[company.id] = { dues, pm, statutory, invariants_ok: invariants.ok, stock_cache_ok: stockCache };
+    });
+  }
+  return out;
+}

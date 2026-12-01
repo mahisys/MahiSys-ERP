@@ -231,6 +231,7 @@ export const SLA: SlaSeed[] = [
   { task_type: 'payment_followup', due: 0, calendar: 'clock', repeat: 7 * D, esc: [[15 * D, 'sales_head'], [15 * D, 'owner']] },
   { task_type: 'bill_mismatch', due: 24 * H, esc: [[0, 'purchase_head']] },
   { task_type: 'msme_payment', due: 0, calendar: 'clock', esc: [[0, 'owner']], channels: ['whatsapp', 'app'] },
+  { task_type: 'compliance_due', due: 7 * D, calendar: 'clock', reminders: [3 * D, 1 * D], esc: [[0, 'owner']] },
   { task_type: 'cycle_count', due: 8 * H, esc: [[0, 'stores_head']] },
 ];
 
@@ -286,6 +287,7 @@ export const RULES: Array<[string, string, string, any[], Act[]]> = [
   ['msme-limit', 'MSME vendor payment nearing limit', 'msme_payment.nearing_limit', [], [task('msme_payment', 'Pay {{payload.vendor_name}} (MSME) {{payload.doc_no}}: {{payload.days_left}} days to statutory limit', 'accountant', ['vendor_bill.paid'], { impact_amount_path: 'payload.open_paise', notify_roles: ['owner'] })]],
   ['cycle-count', 'Cycle count scheduled', 'cycle_count.scheduled', [], [task('cycle_count', 'Count {{payload.doc_no}} ({{payload.items}} items)', 'storekeeper', ['cycle_count.counted'], { notify_roles: ['accountant'] })]],
   ['shift-end', 'Shift ended → report', 'shift.ended', [], [notify(['plant_head', 'owner'], 'Shift {{payload.shift}}: good {{payload.good}}, rejected {{payload.rejected}}, downtime {{payload.downtime_minutes}} min')]],
+  ['compliance-due', 'Licence / statutory date due', 'compliance.due', [], [task('compliance_due', '{{payload.name}} due in {{payload.days_left}} days', '', ['compliance.done'], { owner_role: undefined, owner_role_path: 'payload.owner_role', notify_roles: ['accounts_head'] })]],
   ['repeat-defect', 'Repeat defect suggests CAPA', 'quality.repeat_defect', [], [notify(['quality_head'], 'Repeat defect "{{payload.defect}}" ({{payload.count}} times): open a CAPA')]],
   ['drawing-released', 'New drawing revision released', 'drawing.revision_released', [], [notify(['production_supervisor', 'planner'], 'Drawing {{payload.drawing_no}} rev {{payload.revision}} released. Old revision blocked. Affected: {{payload.affected_work_orders}}')]],
 ];
