@@ -1,0 +1,151 @@
+/**
+ * Thin client for the NestJS API. Auth: the login response token is kept in localStorage
+ * and sent as a Bearer header (the API also sets an httpOnly `sid` cookie, which we send
+ * with credentials: 'include'). Errors come back as {error, message, field?} in plain
+ * language and are surfaced as ApiError.message.
+ */
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+
+const TOKEN_KEY = 'mahisys.token';
+const USER_KEY = 'mahisys.user';
+
+export interface SessionUser {
+  id: string;
+  name: string;
+  locale?: string;
+  realm?: string;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number, public readonly code?: string, public readonly field?: string, public readonly network = false) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+const storage = (): Storage | null => (typeof window === 'undefined' ? null : window.localStorage);
+
+export function getToken(): string | null {
+  try {
+    return storage()?.getItem(TOKEN_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSessionUser(): SessionUser | null {
+  try {
+    const s = storage()?.getItem(USER_KEY);
+    return s ? (JSON.parse(s) as SessionUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSession(token: string | null, user?: SessionUser | null) {
+  const s = storage();
+  if (!s) return;
+  if (token) s.setItem(TOKEN_KEY, token);
+  else s.removeItem(TOKEN_KEY);
+  if (user) s.setItem(USER_KEY, JSON.stringify(user));
+  else if (!token) s.removeItem(USER_KEY);
+}
+
+export type QueryValue = string | number | boolean | null | undefined;
+export type Query = Record<string, QueryValue>;
+
+export function qs(q?: Query): string {
+  if (!q) return '';
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+function headers(json: boolean): HeadersInit {
+  const h: Record<string, string> = {};
+  const t = getToken();
+  if (t) h.Authorization = `Bearer ${t}`;
+  if (json) h['Content-Type'] = 'application/json';
+  return h;
+}
+
+/** Called on 401 so the app can send the user to the login page. */
+let onUnauthorised: (() => void) | null = null;
+export const setUnauthorisedHandler = (fn: (() => void) | null) => {
+  onUnauthorised = fn;
+};
+
+async function raw(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(`${API_URL}${path}`, { credentials: 'include', ...init });
+  } catch {
+    throw new ApiError('Cannot reach the server. Check the network and try again.', 0, 'network', undefined, true);
+  }
+}
+
+async function toError(res: Response): Promise<ApiError> {
+  let body: { error?: string; message?: string | string[]; field?: string } = {};
+  try {
+    body = await res.json();
+  } catch {
+    /* non-JSON error */
+  }
+  const msg = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+  return new ApiError(msg || `Request failed (${res.status})`, res.status, body.error, body.field);
+}
+
+export async function api<T>(path: string, opts: { method?: string; body?: unknown; query?: Query } = {}): Promise<T> {
+  const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
+  const res = await raw(`${path}${qs(opts.query)}`, {
+    method,
+    headers: headers(opts.body !== undefined),
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  if (res.status === 401 && !path.startsWith('/auth/login')) {
+    setSession(null);
+    onUnauthorised?.();
+  }
+  if (!res.ok) throw await toError(res);
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const post = <T>(path: string, body: unknown = {}) => api<T>(path, { method: 'POST', body });
+
+/** Download `format=csv` of a list endpoint as a file (Excel opens CSV directly). */
+export async function downloadCsv(path: string, query: Query, filename: string) {
+  const res = await raw(`${path}${qs({ ...query, page: 1, pageSize: 500, format: 'csv' })}`, { headers: headers(false) });
+  if (!res.ok) throw await toError(res);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export interface Paged<T> {
+  data: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export async function login(loginId: string, password: string) {
+  const r = await api<{ token: string; user: SessionUser }>('/auth/login', { method: 'POST', body: { login: loginId, password } });
+  setSession(r.token, r.user);
+  return r;
+}
+
+export async function logout() {
+  try {
+    await api('/auth/logout', { method: 'POST', body: {} });
+  } finally {
+    setSession(null);
+  }
+}
