@@ -261,6 +261,17 @@ describe('end-to-end flows on seed data', () => {
     expect(neg).toHaveLength(0);
   });
 
+  it('bank reconciliation: statement import auto-matches receipts and payments; BRS reconciles', async () => {
+    const bank = (ok(await c.as('accounts_head').get('/accounts/banks')))[0];
+    const lines = await c.prisma.voucher_line.findMany({ where: { account_id: c.seed.accounts.bank }, include: { voucher: true } });
+    const csv = ['date,description,reference,debit,credit', ...lines.map((l) => `${today},${l.voucher.doc_no},,${l.credit_paise > 0n ? (Number(l.credit_paise) / 100).toFixed(2) : ''},${l.debit_paise > 0n ? (Number(l.debit_paise) / 100).toFixed(2) : ''}`), `${today},Bank charges,,118.00,`].join('\n');
+    const r = ok(await c.as('accounts_head').post(`/accounts/banks/${bank.id}/statement`, { csv }));
+    expect(r.matched).toBe(lines.length);
+    const brs = ok(await c.as('accounts_head').get(`/accounts/banks/${bank.id}/brs?as_of=${today}`));
+    expect(brs.not_in_books).toHaveLength(1);
+    expect(brs.reconciles).toBe(true);
+  });
+
   it('a locked period rejects posting; posted vouchers are immutable', async () => {
     const period = await c.prisma.accounting_period.findFirstOrThrow({ where: { start_date: new Date('2026-11-01T00:00:00Z') } });
     ok(await c.as('accounts_head').post(`/accounts/periods/${period.id}/lock`));

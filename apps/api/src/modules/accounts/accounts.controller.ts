@@ -8,6 +8,7 @@ import { ReportsService } from './reports.service';
 import { PostingService } from './posting.service';
 import { AuditService } from '../platform/audit.service';
 import { fiscalYearOf } from '@mahisys/domain';
+import { BankRecoService } from './bank-reco.service';
 
 const range = (q: any) => {
   const to = q?.to ? d(q.to) : new Date();
@@ -17,7 +18,7 @@ const range = (q: any) => {
 
 @Controller('accounts')
 export class AccountsController {
-  constructor(private readonly prisma: PrismaService, private readonly reports: ReportsService, private readonly posting: PostingService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly reports: ReportsService, private readonly posting: PostingService, private readonly audit: AuditService, private readonly reco: BankRecoService) {}
 
   @Get('chart') @Permission('ledger_account', 'view')
   async chart() {
@@ -124,5 +125,27 @@ export class AccountsController {
   @Get('invariants') @Permission('voucher', 'view')
   invariants() {
     return this.reports.invariants(actor().companyId);
+  }
+
+  @Get('banks') @Permission('voucher', 'view')
+  banks() {
+    return this.prisma.bank_account.findMany({ where: { company_id: actor().companyId } });
+  }
+
+  @Post('banks/:id/statement') @Permission('voucher', 'create')
+  statement(@Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ csv: z.string().min(1).max(5_000_000) }), body);
+    return this.reco.importStatement(actor().companyId, id, b.csv);
+  }
+
+  @Post('banks/:id/match') @Permission('voucher', 'edit')
+  match(@Body() body: unknown) {
+    const b = parse(z.object({ statement_line_id: uuid, voucher_line_id: uuid }), body);
+    return this.reco.match(b.statement_line_id, b.voucher_line_id);
+  }
+
+  @Get('banks/:id/brs') @Permission('voucher', 'view')
+  brs(@Param('id') id: string, @Query('as_of') asOf?: string) {
+    return this.reco.brs(actor().companyId, id, asOf ? d(asOf) : new Date());
   }
 }
