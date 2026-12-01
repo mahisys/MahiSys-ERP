@@ -11,7 +11,7 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 | 3 | Stack | MahiSys HRMS repo was not available, so SPEC §3.2 stack. |
 | 4 | GSP | `MockGspAdapter` until chosen. |
 | 5 | WhatsApp provider | `MockMessagingAdapter` until chosen. |
-| 6 | Tally | Optional adapter, not built yet (last in build order). |
+| 6 | Tally | Optional export adapter built: `GET /accounts/tally-export` (Tally XML). Outstanding import from Tally is not built. |
 | 7 | Machine / IoT | Adapter interface only (not built yet). |
 | 8 | First preset | Machined and auto components (seed data). |
 | 9 | Shop-floor languages | en, mr, hi. |
@@ -38,6 +38,12 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 - **D8. Money in JSON is a string.** Paise travel as integer strings because `BigInt.prototype.toJSON` returns a string. Clients must never parse money as a float.
 - **D9. Customisation.** Custom fields are validated server-side against `field_definition`. Formula fields are computed by a small safe arithmetic evaluator, so `eval` is never used. Print templates use a minimal `{{field}}` / `{{#each}}` / `{{#if}}` renderer with HTML escaping.
 - **D10. List framework.** Every list endpoint takes `page`, `pageSize`, `sort`, `q`, `filter` (JSON) and `format=csv`. Sort and filter fields are whitelisted per endpoint.
+
+## Known gaps (to close in hardening, SPEC §16 step 16)
+
+- **Plant scope on document actions.** Plant scope is enforced when a document is created (`assertPlantScope`) and in list filters by company. Actions on an existing document by id (release, inspect, dispatch) check the permission but not yet the document's plant against the actor's plant grants. One instance serves one customer, so this cannot leak between customers, but it should be tightened for multi-plant customers.
+- **Rate limiting.** Login and OTP are rate limited in memory per process. Put a reverse-proxy limit in front for multi-process installs.
+- **File storage (S3/MinIO)** is in docker-compose and the schema (`file` table), but upload endpoints and signed URLs are not built yet.
 
 ## Business-rule assumptions (marked `// ASSUMPTION:` in code)
 

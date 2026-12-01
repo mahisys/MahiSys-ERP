@@ -33,3 +33,15 @@ describe('csv parser', () => {
     expect(parseCsv('a,b\r\n"x, y","he said ""hi"""\n\n1,2')).toEqual([['a', 'b'], ['x, y', 'he said "hi"'], ['1', '2']]);
   });
 });
+
+describe('tally export', () => {
+  it('writes ledgers and balanced voucher entries with Tally sign convention', async () => {
+    const { toTallyXml } = await import('@mahisys/integrations');
+    const xml = toTallyXml('Precision & Co', [{ name: 'HDFC Bank', parent: 'Bank Accounts' }], [{ number: 'BP/26-27/00001', date: '2026-12-01', type: 'payment', narration: 'Pay <vendor>', lines: [{ ledger: 'Trade Payables', debitPaise: 12345n, creditPaise: 0n }, { ledger: 'HDFC Bank', debitPaise: 0n, creditPaise: 12345n }] }]);
+    expect(xml).toContain('<SVCURRENTCOMPANY>Precision &amp; Co</SVCURRENTCOMPANY>');
+    expect(xml).toContain('<DATE>20261201</DATE>');
+    expect(xml).toContain('<AMOUNT>-123.45</AMOUNT>');
+    expect(xml).toContain('<AMOUNT>123.45</AMOUNT>');
+    expect(xml).toContain('Pay &lt;vendor&gt;');
+  });
+});

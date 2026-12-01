@@ -9,6 +9,8 @@ import { PostingService } from './posting.service';
 import { AuditService } from '../platform/audit.service';
 import { fiscalYearOf } from '@mahisys/domain';
 import { BankRecoService } from './bank-reco.service';
+import { toTallyXml } from '@mahisys/integrations';
+import { Res } from '@nestjs/common';
 
 const range = (q: any) => {
   const to = q?.to ? d(q.to) : new Date();
@@ -147,5 +149,27 @@ export class AccountsController {
   @Get('banks/:id/brs') @Permission('voucher', 'view')
   brs(@Param('id') id: string, @Query('as_of') asOf?: string) {
     return this.reco.brs(actor().companyId, id, asOf ? d(asOf) : new Date());
+  }
+
+  /** Optional Tally export (SPEC §12): ledgers + vouchers for a date range as Tally XML. */
+  @Get('tally-export') @Permission('voucher', 'export')
+  async tally(@Query() q: any, @Res() res: any) {
+    const a = actor();
+    const { from, to } = range(q);
+    const [company, groups, accounts, vouchers] = await Promise.all([
+      this.prisma.company.findUniqueOrThrow({ where: { id: a.companyId } }),
+      this.prisma.account_group.findMany({ where: { company_id: a.companyId } }),
+      this.prisma.ledger_account.findMany({ where: { company_id: a.companyId } }),
+      this.prisma.voucher.findMany({ where: { company_id: a.companyId, doc_date: { gte: from, lte: to } }, include: { lines: true }, orderBy: [{ doc_date: 'asc' }, { doc_no: 'asc' }] }),
+    ]);
+    const name = (id: string) => accounts.find((x) => x.id === id)!.name;
+    const xml = toTallyXml(
+      company.name,
+      accounts.map((x) => ({ name: x.name, parent: groups.find((g) => g.id === x.group_id)!.name })),
+      vouchers.map((v) => ({ number: v.doc_no, date: v.doc_date.toISOString().slice(0, 10), type: v.voucher_type, narration: v.narration ?? '', lines: v.lines.map((l) => ({ ledger: name(l.account_id), debitPaise: l.debit_paise, creditPaise: l.credit_paise })) })),
+    );
+    res.setHeader('content-type', 'application/xml');
+    res.setHeader('content-disposition', 'attachment; filename="tally-export.xml"');
+    res.send(xml);
   }
 }
