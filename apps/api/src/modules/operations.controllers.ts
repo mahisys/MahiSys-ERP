@@ -668,6 +668,56 @@ export class FinanceController {
   }
 }
 
+/** GST return data (SPEC §9.1): prepare only — no direct filing in v1 (SPEC §1.3). */
+@Controller('gst')
+export class GstReturnsController {
+  constructor(private readonly prisma: PrismaService) {}
+
+  @Get('gstr1') @Permission('invoice', 'export')
+  async gstr1(@Query('from') from: string, @Query('to') to: string) {
+    const a = actor();
+    const invs = await this.prisma.invoice.findMany({ where: { company_id: a.companyId, status: 'saved', doc_date: { gte: d(from), lte: d(to) } }, include: { lines: true }, orderBy: { doc_date: 'asc' } });
+    const custs = await this.prisma.customer.findMany({ where: { id: { in: invs.map((i) => i.customer_id) } } });
+    const irns = await this.prisma.einvoice.findMany({ where: { doc_id: { in: invs.map((i) => i.id) } } });
+    const b2b = invs.map((i) => {
+      const cu = custs.find((x) => x.id === i.customer_id)!;
+      const rates = new Map<string, { rate: number; taxable_paise: bigint; igst_paise: bigint; cgst_paise: bigint; sgst_paise: bigint }>();
+      for (const l of i.lines) {
+        const k = String(Number(l.gst_percent));
+        const r = rates.get(k) ?? { rate: Number(l.gst_percent), taxable_paise: 0n, igst_paise: 0n, cgst_paise: 0n, sgst_paise: 0n };
+        r.taxable_paise += l.taxable_paise; r.igst_paise += l.igst_paise; r.cgst_paise += l.cgst_paise; r.sgst_paise += l.sgst_paise;
+        rates.set(k, r);
+      }
+      return { ctin: cu.gstin, receiver: cu.name, inum: i.doc_no, idt: istDate(i.doc_date), val_paise: i.total_paise, pos: i.place_of_supply, doc_type: i.doc_type, irn: irns.find((e) => e.doc_id === i.id)?.irn ?? null, items: [...rates.values()] };
+    });
+    const hsn = new Map<string, any>();
+    for (const i of invs) for (const l of i.lines) {
+      const h = hsn.get(l.hsn) ?? { hsn: l.hsn, uqc: l.uom, qty: 0, taxable_paise: 0n, igst_paise: 0n, cgst_paise: 0n, sgst_paise: 0n };
+      h.qty += Number(l.qty); h.taxable_paise += l.taxable_paise; h.igst_paise += l.igst_paise; h.cgst_paise += l.cgst_paise; h.sgst_paise += l.sgst_paise;
+      hsn.set(l.hsn, h);
+    }
+    return { period: { from, to }, b2b, hsn: [...hsn.values()], needs_verification: true };
+  }
+
+  @Get('gstr3b') @Permission('invoice', 'export')
+  async gstr3b(@Query('from') from: string, @Query('to') to: string) {
+    const a = actor();
+    const range = { gte: d(from), lte: d(to) };
+    const out = await this.prisma.invoice.aggregate({ where: { company_id: a.companyId, status: 'saved', doc_date: range }, _sum: { taxable_paise: true, igst_paise: true, cgst_paise: true, sgst_paise: true } });
+    const itc = await this.prisma.vendor_bill.aggregate({ where: { company_id: a.companyId, status: { not: 'on_hold' }, doc_date: range }, _sum: { taxable_paise: true, igst_paise: true, cgst_paise: true, sgst_paise: true } });
+    const o = out._sum, i = itc._sum;
+    const z = (v: bigint | null) => v ?? 0n;
+    return {
+      period: { from, to },
+      outward_taxable: { taxable_paise: z(o.taxable_paise), igst_paise: z(o.igst_paise), cgst_paise: z(o.cgst_paise), sgst_paise: z(o.sgst_paise) },
+      itc_available: { igst_paise: z(i.igst_paise), cgst_paise: z(i.cgst_paise), sgst_paise: z(i.sgst_paise) },
+      net_payable: { igst_paise: z(o.igst_paise) - z(i.igst_paise), cgst_paise: z(o.cgst_paise) - z(i.cgst_paise), sgst_paise: z(o.sgst_paise) - z(i.sgst_paise) },
+      note: 'Working only. Cross-utilisation of IGST/CGST/SGST credit and supplier-filed ITC reconciliation must be done before filing.',
+      needs_verification: true,
+    };
+  }
+}
+
 // ───────────── Dashboard, WhatsApp inbound ─────────────
 @Controller('dashboard')
 export class DashboardController {

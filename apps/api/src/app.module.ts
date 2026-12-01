@@ -40,7 +40,7 @@ import { FinanceService } from './modules/finance/finance.service';
 import { DashboardService } from './modules/dashboard/dashboard.service';
 import {
   ComplianceController, DashboardController, DispatchController, FinanceController, JobworkController, MaintenanceController,
-  PlanningController, PortalController, ImportController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
+  PlanningController, PortalController, ImportController, GstReturnsController, ProductionController, PurchaseController, QualityController, SalesController, StoresController, WebhookController,
 } from './modules/operations.controllers';
 import { HealthController } from './health.controller';
 import { ImportService } from './modules/imports/import.service';
@@ -55,7 +55,7 @@ import { BankRecoService } from './modules/accounts/bank-reco.service';
   controllers: [
     HealthController, AuthController, TasksController, WorkflowController, AdminController, MastersController, EngineeringController, AccountsController,
     StoresController, PurchaseController, QualityController, SalesController, PlanningController, ProductionController, JobworkController,
-    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController,
+    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController, GstReturnsController,
   ],
   providers: [
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,

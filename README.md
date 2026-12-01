@@ -66,6 +66,7 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
 - Maintenance: breakdowns are critical tasks and start the downtime clock, with a delivery-impact notice; PM slots on the board; MTBF and MTTR.
 - Dispatch and GST e-invoice: one action creates the invoice, issues stock, posts sales and COGS, generates the live IRN and the e-way bill. Timeout → pending → retry with duplicate protection. Rejection → task. Cancellation only inside the window. Printing is blocked until the IRN exists.
 - Finance: three-way match, with mismatched bills held unposted; MSME due-date clock; TDS; payments; receipts; ageing; job cost.
+- Bank reconciliation: statement import, auto and manual match, BRS. GST return data: GSTR-1 B2B and HSN summary, GSTR-3B working. CSV import templates with all-or-nothing validation.
 - Accounts: posting service for every row of SPEC §9.2; DB-enforced balanced, immutable vouchers and period lock; general ledger; day book; trial balance; P&L with gross and net profit; vertical balance sheet with a balanced check; nightly invariants.
 - Owner dashboard read model and a "Where is SO-2284?" query handler; WhatsApp inbound webhook; customer and vendor portals; compliance calendar.
 
@@ -85,10 +86,8 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
 - Tally export.
 - Real GSP and WhatsApp provider adapters (pending provider choice).
 - HRMS sync.
-- Bank statement import and reconciliation UI.
-- GSTR-1/3B export files.
+- GSTR JSON in the portal upload format.
 - Report builder.
-- Excel import templates.
 - Machine and weighbridge adapters.
 - BullMQ for high-volume jobs.
 - Performance hardening at 100k rows.

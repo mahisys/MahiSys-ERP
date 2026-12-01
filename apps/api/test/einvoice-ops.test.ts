@@ -89,6 +89,15 @@ describe('e-invoice with mock GSP, planning board, maintenance, stores', () => {
     expect(invs.inventory.ok && invs.receivable.ok).toBe(true);
   });
 
+  it('GST return data: GSTR-1 lists IRN invoices with HSN summary; GSTR-3B working nets ITC', async () => {
+    const g1 = ok(await c.as('accountant').get('/gst/gstr1?from=2026-12-01&to=2026-12-31'));
+    expect(g1.b2b.length).toBeGreaterThan(0);
+    expect(g1.b2b.some((x: any) => x.irn)).toBe(true);
+    expect(g1.hsn[0].hsn).toBe('84834000');
+    const g3 = ok(await c.as('accountant').get('/gst/gstr3b?from=2026-12-01&to=2026-12-31'));
+    expect(BigInt(g3.outward_taxable.taxable_paise)).toBeGreaterThan(0n);
+  });
+
   it('dispatch quantity cannot exceed QC-released finished stock', async () => {
     const r = await c.as('dispatch_clerk').post('/dispatch/invoices', { sales_order_id: soId, doc_date: today, lines: [{ sales_order_line_id: soLineId, qty: 50 }] });
     expect(r.status).toBe(422);
