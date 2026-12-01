@@ -97,6 +97,19 @@ describe('platform: auth, permissions, task engine, customisation', () => {
     expect(ownerList.data.find((w: any) => w.id === wo.id)).toBeTruthy();
   });
 
+  it('files: upload, attach, signed download link that expires; bad types refused', async () => {
+    const st = (await import('supertest')).default(c.app.getHttpServer());
+    expect((await c.as('design_engineering').post('/files', { name: 'x.exe', mime: 'application/x-msdownload', data_base64: 'AAAA' })).status).toBe(422);
+    const f = ok(await c.as('design_engineering').post('/files', { name: 'DRG-FB-80 rev C.pdf', mime: 'application/pdf', data_base64: Buffer.from('%PDF-1.4 demo').toString('base64'), entity_type: 'drawing', entity_id: c.seed.items['FB-80'] }));
+    const link = ok(await c.as('production_supervisor').get(`/files/${f.id}/url`));
+    const dl = await st.get(link.url);
+    expect(dl.status).toBe(200);
+    expect(dl.headers['content-type']).toContain('application/pdf');
+    expect((await st.get(link.url.replace(/.$/, 'x'))).status).toBe(403);
+    c.clock.advanceMinutes(11);
+    expect((await st.get(link.url)).status).toBe(403);
+  });
+
   it('ad-hoc task can be completed by its owner', async () => {
     const t = ok(await c.as('plant_head').post('/tasks', { title: 'Check coolant stock', owner_role: 'storekeeper', plant_id: c.seed.plantId }));
     expect(t.owner_user_id).toBe(c.seed.users.storekeeper);

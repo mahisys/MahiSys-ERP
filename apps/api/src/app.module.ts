@@ -1,7 +1,9 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { randomUUID } from 'crypto';
-import { MockGspAdapter, MockMessagingAdapter } from '@mahisys/integrations';
+import { LocalDiskStorage, MockGspAdapter, MockMessagingAdapter } from '@mahisys/integrations';
+import * as path from 'path';
+import { FilesController, STORAGE } from './modules/files/files.controller';
 import { PrismaService } from './common/prisma.service';
 import { Clock } from './common/clock';
 import { als } from './common/context';
@@ -57,7 +59,7 @@ import { CapaService } from './modules/quality/capa.service';
   controllers: [
     HealthController, AuthController, TasksController, WorkflowController, AdminController, MastersController, EngineeringController, AccountsController,
     StoresController, PurchaseController, QualityController, SalesController, PlanningController, ProductionController, JobworkController,
-    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController, GstReturnsController,
+    MaintenanceController, DispatchController, FinanceController, DashboardController, WebhookController, PortalController, ComplianceController, ImportController, GstReturnsController, FilesController,
   ],
   providers: [
     PrismaService, Clock, AuditService, SettingsService, NumberSeriesService, EventBus, CalendarService, RosterService, NotificationService,
@@ -67,6 +69,8 @@ import { CapaService } from './modules/quality/capa.service';
     // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
     { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
     { provide: MESSAGING_ADAPTERS, useValue: { whatsapp: new MockMessagingAdapter('whatsapp'), email: new MockMessagingAdapter('email'), sms: new MockMessagingAdapter('sms'), push: new MockMessagingAdapter('push') } },
+    // ASSUMPTION: local-disk storage until an S3/MinIO adapter is configured (FILES_DIR).
+    { provide: STORAGE, useFactory: () => new LocalDiskStorage(process.env.FILES_DIR ?? path.join(process.cwd(), '.files')) },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

@@ -45,7 +45,9 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
   - What is enforced: `PermissionGuard` loads the document behind any `:id` route of a plant-scoped resource and checks its company and plant against the actor's grants. Creation checks the plant in the body.
   - Lists: users without an all-plants grant see only their own plants' documents.
 - **Rate limiting.** Login and OTP are rate limited in memory per process. Put a reverse-proxy limit in front for multi-process installs.
-- **File storage (S3/MinIO)** is in docker-compose and the schema (`file` table), but upload endpoints and signed URLs are not built yet.
+- **File storage.**
+  - Built: upload (base64 JSON, type allow-list, 15 MB cap) and HMAC-signed download links valid for 10 minutes. They go through `StorageAdapter`.
+  - The only implementation today is `LocalDiskStorage` (`FILES_DIR`); an S3/MinIO adapter still needs writing for multi-server installs.
 
 ## Business-rule assumptions (marked `// ASSUMPTION:` in code)
 
@@ -66,6 +68,7 @@ API:
 14. **"PO delivery due" and "job-work material due back"** tasks are due at 17:00 IST on the document's due date.
 15. **A partial job-work receipt** keeps the outside operation open. The next operation becomes ready only when the challan is fully explained.
 16. **Credit check at order acceptance** blocks when outstanding invoices + open order value + the new order exceed the limit, or when any invoice is overdue. Approval goes Accounts Head → Owner.
+18. **Files are stored on local disk** (`FILES_DIR`) until an S3/MinIO adapter is configured.
 17. **A quotation is held for Owner approval** when the margin implied by the quoted rate over the cost sheet's unit cost is below the customer's margin floor, or the company default if the customer has none.
 
 Domain package (`packages/domain`, each marked in code): see the list in `packages/domain/README.md`. Main ones:
