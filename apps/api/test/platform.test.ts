@@ -123,6 +123,24 @@ describe('platform: auth, permissions, task engine, customisation', () => {
     expect(owner.userId).toBe(c.seed.users.quality_head); // mobile 9000000014 belongs to the Quality Head user in seed
   });
 
+  it('cookie sessions need the CSRF header for writes; security headers set; secrets round-trip', async () => {
+    const st = (await import('supertest')).default(c.app.getHttpServer());
+    const login = await st.post('/auth/login').send({ login: 'neha@precision.example', password: c.seed.password });
+    const cookie = login.headers['set-cookie'];
+    expect((await st.get('/home').set('Cookie', cookie)).status).toBe(200);
+    const body = { title: 'Call Norvex', owner_role: 'sales' };
+    expect((await st.post('/tasks').set('Cookie', cookie).send(body)).status).toBe(403);
+    expect((await st.post('/tasks').set('Cookie', cookie).set('X-Requested-With', 'fetch').set('Origin', 'https://evil.example').send(body)).status).toBe(403);
+    expect((await st.post('/tasks').set('Cookie', cookie).set('X-Requested-With', 'fetch').set('Origin', 'http://localhost:3000').send(body)).status).toBe(201);
+    const h = await st.get('/health');
+    expect(h.headers['x-frame-options']).toBe('DENY');
+    const { encryptSecret, decryptSecret } = await import('../src/common/secrets');
+    const blob = encryptSecret('gsp-password-123');
+    expect(blob).not.toContain('gsp-password');
+    expect(decryptSecret(blob)).toBe('gsp-password-123');
+    expect(() => decryptSecret(blob.slice(0, -2) + 'xx')).toThrow();
+  });
+
   it('ad-hoc task can be completed by its owner', async () => {
     const t = ok(await c.as('plant_head').post('/tasks', { title: 'Check coolant stock', owner_role: 'storekeeper', plant_id: c.seed.plantId }));
     expect(t.owner_user_id).toBe(c.seed.users.storekeeper);

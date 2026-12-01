@@ -86,6 +86,11 @@ export class AppModule implements NestModule {
       .apply((req: any, res: any, next: () => void) => {
         const requestId = (req.headers['x-request-id'] as string) || randomUUID();
         res.setHeader('x-request-id', requestId);
+        // Security headers (SPEC §14)
+        res.setHeader('x-content-type-options', 'nosniff');
+        res.setHeader('x-frame-options', 'DENY');
+        res.setHeader('referrer-policy', 'no-referrer');
+        res.setHeader('cache-control', 'no-store');
         als.run({ requestId, ip: req.ip, device: req.headers['user-agent'] }, next);
       })
       .forRoutes('*');

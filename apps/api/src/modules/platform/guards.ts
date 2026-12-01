@@ -32,8 +32,17 @@ export class PermissionGuard implements CanActivate {
     if (isPublic) return true;
     const req = context.switchToHttp().getRequest();
     const header: string | undefined = req.headers['authorization'];
-    const token = header?.startsWith('Bearer ') ? header.slice(7) : req.cookies?.sid;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    const token = bearer ?? req.cookies?.sid;
     if (!token) throw new UnauthorizedException({ error: 'unauthenticated', message: 'Sign in first' });
+    // CSRF (SPEC §14): a cookie-authenticated write must come from our own origin with a custom header.
+    if (!bearer && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const allowed = (process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',');
+      const origin = req.headers['origin'];
+      if (!req.headers['x-requested-with'] || (origin && !allowed.includes(origin))) {
+        throw new ForbiddenException({ error: 'csrf', message: 'Request blocked: missing CSRF header or foreign origin' });
+      }
+    }
     const actor = await this.auth.actorFromToken(token);
     if (!actor) throw new UnauthorizedException({ error: 'unauthenticated', message: 'Session expired' });
     const store = als.getStore();

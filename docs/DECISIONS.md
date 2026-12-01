@@ -44,6 +44,9 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 - **Plant scope on document actions.**
   - What is enforced: `PermissionGuard` loads the document behind any `:id` route of a plant-scoped resource and checks its company and plant against the actor's grants. Creation checks the plant in the body.
   - Lists: users without an all-plants grant see only their own plants' documents.
+- **CSRF and secrets.**
+  - Cookie-authenticated writes need an `X-Requested-With` header and an allowed `Origin`. Bearer-token clients (the web app, mobile) are unaffected.
+  - Integration credentials are encrypted with AES-256-GCM using `SECRETS_KEY` (`common/secrets.ts`).
 - **Rate limiting.** Login and OTP are rate limited in memory per process. Put a reverse-proxy limit in front for multi-process installs.
 - **File storage.**
   - Built: upload (base64 JSON, type allow-list, 15 MB cap) and HMAC-signed download links valid for 10 minutes. They go through `StorageAdapter`.
