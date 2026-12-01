@@ -35,5 +35,5 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm --filter @mahisys/domain test
       - run: pnpm --filter @mahisys/api test
-      - run: pnpm --filter @mahisys/web test --if-present
-      - run: pnpm --filter @mahisys/web build --if-present
+      - run: pnpm --filter @mahisys/web run --if-present test
+      - run: pnpm --filter @mahisys/web run --if-present build
