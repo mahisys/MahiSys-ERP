@@ -85,6 +85,14 @@ describe('platform: auth, permissions, task engine, customisation', () => {
     expect(hist.version).toBe(2);
   });
 
+  it('document actions are scoped to the plants a user holds', async () => {
+    const other = await c.prisma.plant.create({ data: { company_id: c.seed.companyId, gst_registration_id: c.seed.regId, code: 'TALEGAON', name: 'Talegaon Plant' } });
+    const wo = await c.prisma.work_order.create({ data: { company_id: c.seed.companyId, plant_id: other.id, doc_no: 'WO-T-1', doc_date: new Date('2026-12-01T00:00:00Z'), item_id: c.seed.items['GB-01'], qty: 10, uom: 'NOS' } });
+    const r = await c.as('planner').post(`/production/work-orders/${wo.id}/release`);
+    expect(r.status).toBe(403);
+    expect(r.body.message).toBe('No access to this plant');
+  });
+
   it('ad-hoc task can be completed by its owner', async () => {
     const t = ok(await c.as('plant_head').post('/tasks', { title: 'Check coolant stock', owner_role: 'storekeeper', plant_id: c.seed.plantId }));
     expect(t.owner_user_id).toBe(c.seed.users.storekeeper);

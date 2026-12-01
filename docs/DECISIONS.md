@@ -41,7 +41,9 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 
 ## Known gaps (to close in hardening, SPEC §16 step 16)
 
-- **Plant scope on document actions.** Plant scope is enforced when a document is created (`assertPlantScope`) and in list filters by company. Actions on an existing document by id (release, inspect, dispatch) check the permission but not yet the document's plant against the actor's plant grants. One instance serves one customer, so this cannot leak between customers, but it should be tightened for multi-plant customers.
+- **Plant scope on document actions.**
+  - What is enforced: `PermissionGuard` loads the document behind any `:id` route of a plant-scoped resource and checks its company and plant against the actor's grants. Creation checks the plant in the body.
+  - The gap: list endpoints filter by company but not yet by plant.
 - **Rate limiting.** Login and OTP are rate limited in memory per process. Put a reverse-proxy limit in front for multi-process installs.
 - **File storage (S3/MinIO)** is in docker-compose and the schema (`file` table), but upload endpoints and signed URLs are not built yet.
 
