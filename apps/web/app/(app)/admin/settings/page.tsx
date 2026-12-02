@@ -13,7 +13,7 @@ function Value({ v, max }: { v: unknown; max?: number }) {
 }
 
 function VerifyPill({ row }: { row: SettingRow }) {
-  return row.needs_verification ? <Pill tone="a" title="Seeded from the law as we read it; have your CA confirm before relying on it">Needs CA verification</Pill> : <Pill tone="g">Verified</Pill>;
+  return row.needs_verification ? <Pill tone="a" title="Seeded from the law as we read it; have your CA confirm before relying on it">Needs CA verification</Pill> : <Pill tone="n">In force</Pill>;
 }
 
 export default function SettingsPage() {
@@ -51,7 +51,7 @@ export default function SettingsPage() {
     <>
       <PageHeader
         title="Company settings"
-        sub="Tax rates, thresholds and tolerances. Every change is a new version with an effective-from date; old documents keep the value in force on their date."
+        sub="Tax rates, thresholds and tolerances. Every change is saved as a new version with an effective-from date."
         actions={
           <Button onClick={() => setOnlyVerify((v) => !v)} aria-pressed={onlyVerify}>
             {onlyVerify ? 'Show all settings' : 'Show only those needing CA check'}
@@ -82,9 +82,9 @@ export default function SettingsPage() {
                   selectedKey={sel?.key}
                   columns={[
                     { key: 'k', header: 'Setting', width: '30%', render: (k) => <><b>{settingLabel(k.key)}</b><div className="m" style={{ fontSize: 12 }}>{k.key}</div></> },
-                    { key: 'v', header: 'Current value', render: (k) => <Value v={k.current.value} max={132} /> },
-                    { key: 'f', header: 'Effective from', render: (k) => <span style={{ whiteSpace: 'nowrap' }}>{formatDate(k.current.effective_from)}{k.upcoming.length ? <div className="b" style={{ fontSize: 12 }}>{`Changes ${formatDate(k.upcoming[0].effective_from)}`}</div> : null}</span> },
-                    { key: 's', header: 'Status', render: (k) => <VerifyPill row={k.current} /> },
+                    { key: 'v', header: 'Current value', width: '34%', render: (k) => <Value v={k.current.value} max={132} /> },
+                    { key: 'f', header: 'Effective from', width: 130, render: (k) => <span style={{ whiteSpace: 'nowrap' }}>{formatDate(k.current.effective_from)}{k.upcoming.length ? <div className="b" style={{ fontSize: 12 }}>{`Changes ${formatDate(k.upcoming[0].effective_from)}`}</div> : null}</span> },
+                    { key: 's', header: 'Status', width: 180, render: (k) => <VerifyPill row={k.current} /> },
                   ]}
                 />
               </div>

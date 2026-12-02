@@ -214,3 +214,6 @@ td.wrap{white-space:normal}
 .popi input[type=checkbox]{accent-color:#1800AD;width:16px;height:16px;flex:none}
 .pop .popi{color:#141A33;font-weight:400;font-family:Inter,sans-serif;font-size:13.5px}
 .pop .popi.on{color:#1800AD;font-weight:600}
+@media (max-width:900px){
+  .pop{position:fixed;left:16px;right:16px;top:auto;bottom:16px;width:auto;max-width:none;max-height:70vh;overflow-y:auto;z-index:45}
+}

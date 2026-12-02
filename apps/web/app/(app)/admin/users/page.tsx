@@ -109,7 +109,7 @@ export default function UsersPage() {
   const problem = newUserProblem(form);
 
   const cols: Column<AdminUser>[] = [
-    { key: 'n', header: 'Name', render: (u) => <b>{u.name}</b> },
+    { key: 'n', header: 'Name', render: (u) => <b style={{ whiteSpace: 'nowrap' }}>{u.name}</b> },
     { key: 'e', header: 'Email', render: (u) => u.email ?? '—' },
     { key: 'm', header: 'Mobile', render: (u) => u.mobile ?? '—' },
     {
@@ -124,7 +124,7 @@ export default function UsersPage() {
       ),
     },
     { key: 'a', header: 'Status', render: (u) => (u.active ? <Pill tone="g">Active</Pill> : <Pill tone="n">Deactivated</Pill>) },
-    { key: 'l', header: 'Last sign-in', render: (u) => (u.last_login_at ? `${formatDate(u.last_login_at)} ${formatTime(u.last_login_at)}` : <span className="m">Never</span>) },
+    { key: 'l', header: 'Last sign-in', render: (u) => (u.last_login_at ? <span style={{ whiteSpace: 'nowrap' }}>{`${formatDate(u.last_login_at)} ${formatTime(u.last_login_at)}`}</span> : <span className="m">Never</span>) },
     {
       key: 'x',
       header: '',
@@ -182,7 +182,7 @@ export default function UsersPage() {
             <Table columns={cols} rows={rows} rowKey={(u) => u.id} onRowClick={(u) => setSelId(u.id)} selectedKey={sel?.id} empty={<EmptyState title={users.isLoading ? 'Loading…' : 'No users match'} />} />
           )}
         </div>
-        <Card flex={2}>
+        <Card flex={1} style={{ minWidth: 280 }}>
           {!sel ? (
             <CardTitle>Details</CardTitle>
           ) : (
