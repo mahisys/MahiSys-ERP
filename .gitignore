@@ -7,6 +7,6 @@ coverage
 .turbo
 next-env.d.ts
 *.tsbuildinfo
-deploy/
+deploy/customers/
 .files
 generated/

@@ -8,14 +8,14 @@ slug="${1:?customer slug required}"
 db="mahisys_${slug}"
 pw="$(openssl rand -hex 16)"
 psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE ${db} LOGIN PASSWORD '${pw}';" -c "CREATE DATABASE ${db} OWNER ${db};"
-mkdir -p "deploy/${slug}"
-cat > "deploy/${slug}/.env" <<ENV
+mkdir -p "deploy/customers/${slug}"
+cat > "deploy/customers/${slug}/.env" <<ENV
 DATABASE_URL=postgresql://${db}:${pw}@localhost:5432/${db}
 REDIS_URL=redis://localhost:6379
 SECRETS_KEY=$(openssl rand -base64 32)
 GSP_ADAPTER=mock
 WHATSAPP_ADAPTER=mock
 ENV
-chmod 600 "deploy/${slug}/.env"
+chmod 600 "deploy/customers/${slug}/.env"
 (cd packages/db && DATABASE_URL="postgresql://${db}:${pw}@localhost:5432/${db}" npx prisma migrate deploy)
-echo "provisioned ${db}; env at deploy/${slug}/.env (keep it out of git)"
+echo "provisioned ${db}; env at deploy/customers/${slug}/.env (keep it out of git)"
