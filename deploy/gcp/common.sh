@@ -12,6 +12,8 @@ SA="${NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 BUCKET="${PROJECT_ID}-${NAME}-files"
 REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}"
 CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
+NETWORK="${NETWORK:-mahisys}"               # dedicated VPC (new organisations often have no "default" network)
+SUBNET="${SUBNET:-mahisys-${REGION}}"
 gc() { gcloud --project "$PROJECT_ID" --quiet "$@"; }
 secret_put() { # name value  — create or add a new version
   if gc secrets describe "$1" >/dev/null 2>&1; then printf '%s' "$2" | gc secrets versions add "$1" --data-file=- >/dev/null

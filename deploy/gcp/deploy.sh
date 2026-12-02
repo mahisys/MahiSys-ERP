@@ -37,7 +37,7 @@ API_URL="$(gc run services describe "${NAME}-api" --region "$REGION" --format 'v
 echo "== Web (public; reaches the internal API over the VPC)"
 gc run deploy "${NAME}-web" --region "$REGION" --image "${REGISTRY}/web:${TAG}" \
   --service-account "$SA" --ingress all --allow-unauthenticated \
-  --network default --subnet default --vpc-egress all-traffic \
+  --network "$NETWORK" --subnet "$SUBNET" --vpc-egress all-traffic \
   --set-env-vars "API_INTERNAL_URL=${API_URL}" \
   --min-instances "${WEB_MIN_INSTANCES:-0}" --max-instances 5 --cpu 1 --memory 512Mi --port 8080
 WEB_URL="$(gc run services describe "${NAME}-web" --region "$REGION" --format 'value(status.url)')"

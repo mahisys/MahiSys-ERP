@@ -51,6 +51,18 @@ deploy/gcp/bootstrap.sh precision    # once: company, GSTIN, plant and first adm
 
 Use `DB_TIER=` and `DB_AVAILABILITY=regional` for a high-availability instance.
 
+## If something is refused
+
+- **`allUsers` / "domain restricted sharing" error on `--allow-unauthenticated`.** Your organisation enforces `iam.allowedPolicyMemberDomains` (common in organisations created since 2024). An organisation admin can allow public Cloud Run for this project only:
+
+  ```bash
+  gcloud resource-manager org-policies reset iam.allowedPolicyMemberDomains --project "$PROJECT_ID"
+  ```
+
+  Alternatively, put the web service behind a load balancer with Identity-Aware Proxy. Then re-run `deploy.sh`.
+- **Cloud Build "permission denied" on push or logs.** Re-run `provision.sh`, which grants the build service account Artifact Registry writer and log writer.
+- **The API revision fails to start.** Check its logs: `gcloud run services logs read mahisys-<c>-api --region $REGION --limit 50`. A `"refusing to start"` line lists the missing settings, for example `STAGING=1` while the adapters are still mocks.
+
 ## Releasing a new version
 
 ```bash

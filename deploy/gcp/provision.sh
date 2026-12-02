@@ -14,8 +14,18 @@ echo "== Artifact Registry"
 gc artifacts repositories describe "$REPO" --location "$REGION" >/dev/null 2>&1 || \
   gc artifacts repositories create "$REPO" --repository-format=docker --location "$REGION" --description "MahiSys ERP images"
 
-echo "== Network: Private Google Access so the web service reaches the internal API over the VPC"
-gc compute networks subnets update default --region "$REGION" --enable-private-ip-google-access >/dev/null
+echo "== Network ${NETWORK}/${SUBNET} (Private Google Access: the web service reaches the internal API over it)"
+gc compute networks describe "$NETWORK" >/dev/null 2>&1 || gc compute networks create "$NETWORK" --subnet-mode=custom
+gc compute networks subnets describe "$SUBNET" --region "$REGION" >/dev/null 2>&1 || \
+  gc compute networks subnets create "$SUBNET" --network "$NETWORK" --region "$REGION" --range "${SUBNET_RANGE:-10.20.0.0/24}" --enable-private-ip-google-access
+gc compute networks subnets update "$SUBNET" --region "$REGION" --enable-private-ip-google-access >/dev/null
+
+echo "== Cloud Build permissions (new projects build as the Compute Engine default service account)"
+PROJECT_NUMBER="$(gc projects describe "$PROJECT_ID" --format 'value(projectNumber)')"
+BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+for role in roles/artifactregistry.writer roles/logging.logWriter roles/storage.objectViewer; do
+  gc projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:${BUILD_SA}" --role "$role" --condition=None >/dev/null
+done
 
 echo "== Cloud SQL instance ${SQL_INSTANCE}"
 if ! gc sql instances describe "$SQL_INSTANCE" >/dev/null 2>&1; then
