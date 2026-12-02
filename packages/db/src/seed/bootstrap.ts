@@ -83,7 +83,7 @@ export async function bootstrapCompany(prisma: PrismaClient, i: BootstrapInput) 
     }
     await seedFoundation(db, c, { fyStart: fy.start.toISOString().slice(0, 10) });
     const hash = await argon2.hash(i.adminPassword, { type: argon2.argon2id });
-    const admin = await db.user.create({ data: { company_id: c, name: i.adminName, email: i.adminEmail, password_hash: hash, role_assignments: { create: [{ company_id: c, role_code: 'system_admin', plant_id: null }] } } });
+    const admin = await db.user.create({ data: { company_id: c, name: i.adminName, email: i.adminEmail, password_hash: hash, role_assignments: { create: [{ company_id: c, role_code: 'owner', plant_id: null }, { company_id: c, role_code: 'system_admin', plant_id: null }] } } });
     await db.audit_log.create({ data: { company_id: c, entity_type: 'company', entity_id: c, action: 'bootstrap', new_value: { company: i.companyName, gstin: i.gstin, plant: i.plantCode, admin: i.adminEmail } } });
     return { companyId: c, plantId: plant.id, adminId: admin.id, fiscalYear: fy.code };
   }, { timeout: 120000 });

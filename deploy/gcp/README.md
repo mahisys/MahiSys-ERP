@@ -73,6 +73,17 @@ deploy/gcp/bootstrap.sh precision    # once: company, GSTIN, plant and first adm
 
 Use `DB_TIER=` and `DB_AVAILABILITY=regional` for a high-availability instance.
 
+## Fresh start (delete all data)
+
+```bash
+PROJECT_ID=my-project deploy/gcp/reset.sh demo
+```
+
+- It asks you to type the customer name to confirm, then asks for the company details and one owner login, the same as bootstrap.
+- It checks the GSTIN before deleting anything.
+- Then it deletes every row (masters, transactions, users) and recreates the company from defaults with that single owner.
+- Cloud SQL point-in-time recovery can still restore the old data for 7 days.
+
 ## If something is refused
 
 - **`allUsers` / "domain restricted sharing" error on `--allow-unauthenticated`.** Your organisation enforces `iam.allowedPolicyMemberDomains` (common in organisations created since 2024). An organisation admin can allow public Cloud Run for this project only:

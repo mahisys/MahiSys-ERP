@@ -94,7 +94,7 @@ describe('production bootstrap and user management', () => {
     expect((await st.post('/auth/totp/disable').set(H2).send({ code: en.body.recovery_codes[1] })).status).toBe(201);
     expect((await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' })).body.token).toBeTruthy();
     const all = await st.get('/admin/users/all').set(H2);
-    expect(all.body.find((u: any) => u.email === 'it@acme.example').roles[0].role_code).toBe('system_admin');
+    expect(all.body.find((u: any) => u.email === 'it@acme.example').roles.map((r: any) => r.role_code).sort()).toEqual(['owner', 'system_admin']);
     expect((await st.get('/admin/roles').set(H2)).body.length).toBeGreaterThan(20);
   });
 });
