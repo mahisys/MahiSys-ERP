@@ -7,7 +7,8 @@ ARG NODE_VERSION=22.11.0
 
 FROM node:${NODE_VERSION}-bookworm-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
+# Corepack in this Node release ships outdated npm signing keys; install pnpm directly.
+RUN npm install -g pnpm@10.28.0 && pnpm --version
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 COPY packages/domain/package.json packages/domain/
