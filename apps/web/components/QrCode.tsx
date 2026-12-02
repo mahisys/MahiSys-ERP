@@ -3,9 +3,9 @@ import { useMemo } from 'react';
 import qrcode from 'qrcode-generator';
 
 /** Signed-QR renderer (SVG modules in the primary text token on white). */
-export function QrCode({ value, size = 132 }: { value: string; size?: number }) {
+export function QrCode({ value, size = 132, label = 'Signed QR code of the e-invoice' }: { value: string; size?: number; label?: string }) {
   const cells = useMemo(() => {
-    const qr = qrcode(0, 'L');
+    const qr = qrcode(0, value.length > 120 ? 'L' : 'M');
     qr.addData(value);
     qr.make();
     const n = qr.getModuleCount();
@@ -14,7 +14,7 @@ export function QrCode({ value, size = 132 }: { value: string; size?: number }) 
     return { n, dark };
   }, [value]);
   return (
-    <svg width={size} height={size} viewBox={`-2 -2 ${cells.n + 4} ${cells.n + 4}`} role="img" aria-label="Signed QR code of the e-invoice" style={{ flex: 'none', border: '1px solid #E4E8F3', background: '#fff' }} shapeRendering="crispEdges">
+    <svg width={size} height={size} viewBox={`-2 -2 ${cells.n + 4} ${cells.n + 4}`} role="img" aria-label={label} style={{ flex: 'none', border: '1px solid #E4E8F3', background: '#fff' }} shapeRendering="crispEdges">
       {cells.dark.map(([r, c]) => (
         <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#141A33" />
       ))}

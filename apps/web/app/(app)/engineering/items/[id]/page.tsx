@@ -2,10 +2,12 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
-import { Button, Card, CardTitle, DocHeader, EmptyState, ListItem, Modal, Pill, Row, StatusPill, Table, Tabs, formatDate, formatMoney, formatQty, humanize, type Tone } from '@mahisys/ui';
+import { Button, Card, CardTitle, DocHeader, EmptyState, ListItem, Modal, Pill, Row, StatusPill, Table, Tabs, formatDate, formatMoney, formatQty, humanize, useToast, type Tone } from '@mahisys/ui';
 import { Field, Select } from '@/components/Field';
-import type { Paged } from '@/lib/api';
-import { istToday, useAction, useApi, useLookup, type MasterRow } from '@/lib/hooks';
+import { openFile, post, uploadFile, type Paged } from '@/lib/api';
+import { can, istToday, useAction, useApi, useLookup, useMe, type MasterRow } from '@/lib/hooks';
+import { drawingMime, nextRevision } from '@/lib/drawings';
+import { useQueryClient } from '@tanstack/react-query';
 import type { WorkOrder } from '@/lib/types';
 
 interface TreeNode { level: number; item_id: string; code: string; name: string; uom: string; qty: number; line_kind: string; scrap_percent: number; children: TreeNode[] }
@@ -14,7 +16,7 @@ interface ItemDetail {
   item: MasterRow & { type: string; uom: string; standard_cost_paise?: string; production_mode?: string; updated_at: string };
   boms: { id: string; revision: number; status: string; lines: unknown[] }[];
   routing: { id: string; revision: number; operations: RoutingOp[] } | null;
-  drawing: { id: string; number: string; title: string; revisions: { id: string; revision: string; status: string; released_at: string | null; created_at: string }[] } | null;
+  drawing: { id: string; number: string; title: string; revisions: { id: string; revision: string; status: string; released_at: string | null; created_at: string; file_id: string | null }[] } | null;
   whereUsed: { parent: MasterRow; qty?: string }[];
   tree: TreeNode[];
 }
@@ -40,6 +42,12 @@ export default function ItemPage() {
   const [newEcn, setNewEcn] = useState(false);
   const [ecn, setEcn] = useState({ description: '', to_revision: '', wip_decision: 'use_up' });
   const d = useApi<ItemDetail>(`/engineering/items/${id}`);
+  const me = useMe();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [upload, setUpload] = useState<{ revision: string; file: File | null; number: string; title: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const release = useAction<string>((rid) => `/engineering/drawing-revisions/${rid}/release`, { body: () => ({}), invalidate: [`/engineering/items/${id}`, '/production'], success: 'Revision released. Open job cards now show it on the shop floor.' });
   const ecns = useApi<Ecn[]>('/engineering/ecns');
   const stock = useApi<StockRow[]>('/stores/stock');
   const wcs = useLookup('work_centre');
@@ -60,6 +68,30 @@ export default function ItemPage() {
     }
     return m;
   }, [stock.data]);
+
+  async function doUpload() {
+    if (!upload?.file || !d.data) return;
+    const mime = drawingMime(upload.file.name);
+    if (!mime) return toast('Choose a PDF, DXF or PNG file.', 'bad');
+    setUploading(true);
+    try {
+      const dr = d.data.drawing;
+      if (dr) {
+        const f = await uploadFile(upload.file, 'drawing', dr.id, mime);
+        await post(`/engineering/drawings/${dr.id}/revisions`, { revision: upload.revision.trim(), file_id: f.id });
+      } else {
+        const f = await uploadFile(upload.file, 'item', id, mime);
+        await post('/engineering/drawings', { item_id: id, number: upload.number.trim(), title: upload.title.trim(), revision: upload.revision.trim(), file_id: f.id });
+      }
+      await qc.invalidateQueries({ queryKey: [`/engineering/items/${id}`] });
+      toast(`Revision ${upload.revision.trim()} uploaded as a draft. Release it to show it on the shop floor.`, 'ok');
+      setUpload(null);
+    } catch (e) {
+      toast((e as Error).message, 'bad');
+    } finally {
+      setUploading(false);
+    }
+  }
 
   if (d.error) return <EmptyState title="Could not open this item">{(d.error as Error).message}</EmptyState>;
   if (!d.data) return <EmptyState title="Loading…" />;
@@ -147,13 +179,21 @@ export default function ItemPage() {
         )}
         {tab === 'drawings' && (
           <Card flex={3}>
-            <CardTitle>{drawing ? `${drawing.number} · ${drawing.title}` : 'Drawings'}</CardTitle>
-            <Table rowKey={(r) => r.id} rows={drawing?.revisions ?? []} empty={<EmptyState title="No drawing on file" />} columns={[
+            <CardTitle
+              action={can(me.data, 'drawing', 'create') ? (drawing ? 'Upload revision' : 'Add drawing') : undefined}
+              onAction={() => setUpload({ revision: nextRevision(drawing?.revisions.map((r) => r.revision) ?? []), file: null, number: item.code, title: item.name })}
+            >
+              {drawing ? `${drawing.number} · ${drawing.title}` : 'Drawings'}
+            </CardTitle>
+            <Table rowKey={(r) => r.id} rows={drawing?.revisions ?? []} empty={<EmptyState title="No drawing on file">Add the drawing so operators see it on their job card.</EmptyState>} columns={[
               { key: 'r', header: 'Revision', render: (r) => <b>Rev {r.revision}</b> },
+              { key: 'f', header: 'File', render: (r) => (r.file_id ? <button className="link" onClick={() => openFile(r.file_id!).catch((e: Error) => toast(e.message, 'bad'))}>Open file</button> : <span className="m">No file</span>) },
               { key: 'c', header: 'Added', render: (r) => formatDate(r.created_at) },
               { key: 'rl', header: 'Released', render: (r) => formatDate(r.released_at) },
               { key: 's', header: 'Status', render: (r) => <StatusPill status={r.status} label={r.status === 'released' ? 'Released · shown on shop floor' : humanize(r.status)} /> },
+              { key: 'x', header: '', render: (r) => (r.status === 'draft' && can(me.data, 'drawing', 'approve') ? <Button small disabled={release.isPending} onClick={() => release.mutate(r.id)}>Release</Button> : null) },
             ]} />
+            {drawing && !released && <div className="note pa" style={{ marginTop: 12 }}>No revision is released yet, so operators see no drawing. Release the checked revision.</div>}
           </Card>
         )}
         {tab === 'ecns' && (
@@ -179,6 +219,35 @@ export default function ItemPage() {
         )}
         {routingCard}
       </Row>
+      <Modal
+        open={!!upload}
+        title={drawing ? `Upload revision · ${drawing.number}` : 'Add drawing'}
+        onClose={() => setUpload(null)}
+        actions={
+          <Button variant="primary" disabled={uploading || !upload?.file || upload.file.size > 15 * 1024 * 1024 || !drawingMime(upload.file.name) || !upload.revision.trim() || (!drawing && (!upload.number.trim() || !upload.title.trim())) || (!!drawing && drawing.revisions.some((r) => r.revision.toUpperCase() === upload!.revision.trim().toUpperCase()))} onClick={doUpload}>
+            {uploading ? 'Uploading…' : 'Upload'}
+          </Button>
+        }
+      >
+        {upload && (
+          <>
+            {!drawing && (
+              <>
+                <Field label="Drawing number" id="dw-no"><input id="dw-no" className="inp" value={upload.number} onChange={(e) => setUpload({ ...upload, number: e.target.value })} /></Field>
+                <Field label="Title" id="dw-title"><input id="dw-title" className="inp" value={upload.title} onChange={(e) => setUpload({ ...upload, title: e.target.value })} /></Field>
+              </>
+            )}
+            <Field label="Revision" id="dw-rev"><input id="dw-rev" className="inp" value={upload.revision} maxLength={8} onChange={(e) => setUpload({ ...upload, revision: e.target.value.toUpperCase() })} /></Field>
+            {drawing?.revisions.some((r) => r.revision.toUpperCase() === upload.revision.trim().toUpperCase()) && <div className="err" style={{ marginTop: -6, marginBottom: 10 }}>Revision {upload.revision} already exists.</div>}
+            <Field label="Drawing file (PDF, DXF or PNG, up to 15 MB)" id="dw-file">
+              <input id="dw-file" className="inp" type="file" accept=".pdf,.dxf,.png,application/pdf,image/png,application/dxf" onChange={(e) => setUpload({ ...upload, file: e.target.files?.[0] ?? null })} />
+            </Field>
+            {upload.file && !drawingMime(upload.file.name) && <div className="err">Choose a PDF, DXF or PNG file.</div>}
+            {upload.file && upload.file.size > 15 * 1024 * 1024 && <div className="err">This file is larger than 15 MB.</div>}
+            <div className="sub">The new revision is saved as a draft. Operators keep seeing the released revision until someone with approval rights releases this one.</div>
+          </>
+        )}
+      </Modal>
       <Modal open={newEcn} title="New engineering change note" onClose={() => setNewEcn(false)} actions={<Button variant="primary" disabled={ecn.description.length < 3 || !ecn.to_revision || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => setNewEcn(false) })}>Raise change note</Button>}>
         <Field label="What changes" id="ecn-d"><input id="ecn-d" className="inp" value={ecn.description} onChange={(e) => setEcn({ ...ecn, description: e.target.value })} placeholder="For example: bore tolerance tightened to +0.03" /></Field>
         <Field label="New revision" id="ecn-r"><input id="ecn-r" className="inp" value={ecn.to_revision} onChange={(e) => setEcn({ ...ecn, to_revision: e.target.value })} /></Field>

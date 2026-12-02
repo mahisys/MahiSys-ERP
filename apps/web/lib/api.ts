@@ -96,6 +96,9 @@ async function toError(res: Response): Promise<ApiError> {
   return new ApiError(msg || `Request failed (${res.status})`, res.status, body.error, body.field);
 }
 
+/** Endpoints whose 401 is a credential check failing, so it must not sign the user out. */
+const CREDENTIAL_PATHS = ['/auth/login', '/auth/password', '/auth/totp', '/auth/otp'];
+
 export async function api<T>(path: string, opts: { method?: string; body?: unknown; query?: Query } = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined ? 'POST' : 'GET');
   const res = await raw(`${path}${qs(opts.query)}`, {
@@ -103,7 +106,8 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     headers: headers(opts.body !== undefined),
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
-  if (res.status === 401 && !path.startsWith('/auth/login')) {
+  // On these paths a 401 means "wrong password / code", not "session expired".
+  if (res.status === 401 && !CREDENTIAL_PATHS.some((p) => path.startsWith(p))) {
     setSession(null);
     onUnauthorised?.();
   }
@@ -157,8 +161,22 @@ export interface Paged<T> {
   pageSize: number;
 }
 
-export async function login(loginId: string, password: string) {
-  const r = await api<{ token: string; user: SessionUser }>('/auth/login', { method: 'POST', body: { login: loginId, password } });
+export interface SignedIn { token: string; user: SessionUser }
+/** Admins with two-factor authentication get a challenge instead of a token. */
+export interface TotpChallenge { totp_required: true; challenge: string }
+export type LoginResult = SignedIn | TotpChallenge;
+
+export const isTotpChallenge = (r: LoginResult | null | undefined): r is TotpChallenge => !!r && (r as TotpChallenge).totp_required === true && typeof (r as TotpChallenge).challenge === 'string';
+
+export async function login(loginId: string, password: string): Promise<LoginResult> {
+  const r = await api<LoginResult>('/auth/login', { method: 'POST', body: { login: loginId, password } });
+  if (!isTotpChallenge(r)) setSession(r.token, r.user);
+  return r;
+}
+
+/** Second step of sign-in: the 6-digit authenticator code or a recovery code. */
+export async function verifyTotp(challenge: string, code: string) {
+  const r = await api<SignedIn>('/auth/totp/verify', { method: 'POST', body: { challenge, code } });
   setSession(r.token, r.user);
   return r;
 }
@@ -175,14 +193,14 @@ export async function verifyOtp(mobile: string, code: string) {
 }
 
 /** Upload a browser File as base64 to POST /files, optionally attached to a document. */
-export async function uploadFile(file: File, entityType?: string, entityId?: string) {
+export async function uploadFile(file: File, entityType?: string, entityId?: string, mime?: string) {
   const data = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
     r.onerror = () => reject(r.error);
     r.readAsDataURL(file);
   });
-  return api<{ id: string; name: string }>('/files', { method: 'POST', body: { name: file.name, mime: file.type || 'application/octet-stream', data_base64: data, entity_type: entityType, entity_id: entityId } });
+  return api<{ id: string; name: string }>('/files', { method: 'POST', body: { name: file.name, mime: mime ?? (file.type || 'application/octet-stream'), data_base64: data, entity_type: entityType, entity_id: entityId } });
 }
 
 /** Open a stored file through its short-lived signed link. */

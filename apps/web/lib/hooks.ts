@@ -61,6 +61,8 @@ export interface Me {
   plants?: { id: string; code: string; name: string }[];
   roles: { role: string; plantId: string | null; warehouseId: string | null }[];
   permissions: { key: string; scope: string }[];
+  /** Two-factor authentication is on for this user. */
+  totp_enabled?: boolean;
 }
 
 export function useMe() {

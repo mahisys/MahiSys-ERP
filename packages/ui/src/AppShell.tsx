@@ -29,6 +29,8 @@ export const CUSTOMISE_NAV: NavItem[] = [
   { label: 'Form Builder', href: '/form-builder' },
   { label: 'Workflows', href: '/workflows' },
   { label: 'Reports', href: '/reports' },
+  { label: 'Users', href: '/admin/users' },
+  { label: 'Settings', href: '/admin/settings' },
 ];
 
 export type LinkRenderer = (p: { href: string; className: string; children: ReactNode; onClick?: () => void; 'aria-current'?: 'page' }) => ReactNode;

@@ -6,8 +6,9 @@ import { Card, CardTitle, EmptyState, KpiCard, ListItem, PageHeader, Pill, Progr
 import type { Paged } from '@/lib/api';
 import { useApi, useLookup } from '@/lib/hooks';
 import type { SalesOrder, WorkOrder } from '@/lib/types';
+import { costVariance, hasStandardBreakdown } from '@/lib/costing';
 
-interface JobCost { doc_no: string; status: string; qty: string; good_qty: string; standard_paise: string; actual_paise: string; breakdown: Record<string, string>; variance_paise: string }
+interface JobCost { doc_no: string; status: string; qty: string; good_qty: string; standard_paise: string; actual_paise: string; breakdown: Record<string, string>; variance_paise: string; standard_breakdown?: Record<string, string> | null }
 interface Recv { invoice_id: string; doc_no: string; customer: string; due_date: string; days_overdue: number; bucket: string; open_paise: string }
 interface Pay { bill_id: string; doc_no: string; vendor: string; msme: string | null; due_date: string; days_overdue: number; days_to_due: number; bucket: string; open_paise: string; status: string }
 
@@ -63,6 +64,7 @@ export default function CostingPage() {
     }
     return m;
   }, [recv.data]);
+  const vs = useMemo(() => (hasStandardBreakdown(c?.standard_breakdown) ? costVariance(c!.standard_breakdown!, c!.breakdown ?? {}) : null), [c]);
   const payRows = (pay.data ?? []).slice().sort((a, b) => a.due_date.localeCompare(b.due_date));
 
   return (
@@ -91,10 +93,37 @@ export default function CostingPage() {
       </Row>
       <Row style={{ flex: 1 }}>
         <Card flex={3}>
-          <CardTitle>Actual cost by element</CardTitle>
+          <CardTitle>{vs ? 'Standard vs actual by element' : 'Actual cost by element'}</CardTitle>
           {!c ? (
             <EmptyState title={cost.isLoading ? 'Loading…' : 'No cost yet'} />
-          ) : (
+          ) : vs ? (
+            <Table
+              rowKey={(e) => e.key}
+              rows={vs.rows}
+              columns={[
+                { key: 'e', header: 'Element', render: (e) => <b>{e.label}</b> },
+                { key: 's', header: 'Standard ₹', num: true, render: (e) => formatMoney(e.standard, { plain: true }) },
+                { key: 'a', header: 'Actual ₹', num: true, render: (e) => formatMoney(e.actual, { plain: true }) },
+                { key: 'v', header: 'Variance ₹', num: true, render: (e) => <span className={e.variance > 0n ? 'r' : e.variance < 0n ? 'g' : undefined}>{formatMoney(e.variance, { plain: true, signed: true })}</span> },
+                { key: 'p', header: 'Variance %', num: true, render: (e) => (e.percent === null ? (e.actual ? <span className="r">No standard</span> : '—') : <span className={e.percent > 0 ? 'r' : e.percent < 0 ? 'g' : undefined}>{`${e.percent > 0 ? '+' : ''}${e.percent}%`}</span>) },
+                { key: 'pp', header: 'Actual per piece ₹', num: true, render: (e) => formatMoney(perPiece(e.actual), { plain: true }) },
+              ]}
+              footer={
+                <tr>
+                  <td><b>Total</b></td>
+                  <td className="n"><b>{formatMoney(vs.total.standard, { plain: true })}</b></td>
+                  <td className="n"><b>{formatMoney(vs.total.actual, { plain: true })}</b></td>
+                  <td className={`n ${vs.total.variance > 0n ? 'r' : 'g'}`}><b>{formatMoney(vs.total.variance, { plain: true, signed: true })}</b></td>
+                  <td className={`n ${vs.total.variance > 0n ? 'r' : 'g'}`}><b>{vs.total.percent === null ? '—' : `${vs.total.percent > 0 ? '+' : ''}${vs.total.percent}%`}</b></td>
+                  <td className="n"><b>{formatMoney(perPiece(vs.total.actual), { plain: true })}</b></td>
+                </tr>
+              }
+            />
+          ) : null}
+          {c && vs && (toPaise(c.breakdown.scrap) ?? 0n) > 0n && (
+            <div className="sub" style={{ marginTop: 8 }}>Scrap and rework recorded on this job: {formatMoney(c.breakdown.scrap)}.</div>
+          )}
+          {c && !vs && (
             <Table
               rowKey={(e) => e.key}
               rows={ELEMENTS.map((e) => ({ ...e, v: toPaise(c.breakdown[e.key]) ?? 0n }))}

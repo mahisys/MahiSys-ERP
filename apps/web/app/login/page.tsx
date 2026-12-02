@@ -1,8 +1,9 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useReducer, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@mahisys/ui';
-import { login, requestOtp, verifyOtp } from '@/lib/api';
+import { login, requestOtp, verifyOtp, verifyTotp } from '@/lib/api';
+import { codeComplete, loginReducer, normaliseCode } from '@/lib/loginFlow';
 
 function LoginForm() {
   const router = useRouter();
@@ -15,6 +16,9 @@ function LoginForm() {
   const [mobile, setMobile] = useState('');
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
+  const [flow, dispatch] = useReducer(loginReducer, { step: 'credentials' });
+  const [totp, setTotp] = useState('');
+  const twoFactor = flow.step === 'totp' ? flow : null;
 
   const go = (fallback: string) => {
     const next = params.get('next');
@@ -50,8 +54,16 @@ function LoginForm() {
           setBusy(true);
           setErr(null);
           try {
-            await login(id.trim(), pw);
-            go('/');
+            if (twoFactor) {
+              await verifyTotp(twoFactor.challenge, totp);
+              dispatch({ type: 'verified' });
+              go('/');
+              return;
+            }
+            const r = await login(id.trim(), pw);
+            dispatch({ type: 'result', result: r });
+            if ('token' in r) go('/');
+            else setPw('');
           } catch (ex) {
             setErr((ex as Error).message);
           } finally {
@@ -67,12 +79,39 @@ function LoginForm() {
           </div>
         </div>
         <h1 style={{ fontSize: 22 }}>Sign in</h1>
-        <div className="sub" style={{ marginBottom: 14 }}>{mode === 'password' ? 'Use your work email or mobile number.' : 'Shop floor: get a one-time code on your registered mobile.'}</div>
-        <div className="seg" role="group" aria-label="Sign-in method" style={{ marginBottom: 16 }}>
-          <button type="button" className={mode === 'password' ? 'on' : undefined} onClick={() => { setMode('password'); setErr(null); }}>Password</button>
-          <button type="button" className={mode === 'otp' ? 'on' : undefined} onClick={() => { setMode('otp'); setErr(null); }}>Login with OTP</button>
+        <div className="sub" style={{ marginBottom: 14 }}>
+          {twoFactor ? (twoFactor.recovery ? 'Enter one of the recovery codes you saved when you turned on two-factor authentication.' : 'Open your authenticator app and enter the 6-digit code for MahiSys.') : mode === 'password' ? 'Use your work email or mobile number.' : 'Shop floor: get a one-time code on your registered mobile.'}
         </div>
-        {mode === 'password' ? (
+        {!twoFactor && (
+          <div className="seg" role="group" aria-label="Sign-in method" style={{ marginBottom: 16 }}>
+            <button type="button" className={mode === 'password' ? 'on' : undefined} onClick={() => { setMode('password'); setErr(null); }}>Password</button>
+            <button type="button" className={mode === 'otp' ? 'on' : undefined} onClick={() => { setMode('otp'); setErr(null); }}>Login with OTP</button>
+          </div>
+        )}
+        {twoFactor ? (
+          <>
+            <label className="lbl" htmlFor="totp">{twoFactor.recovery ? 'Recovery code' : 'Authenticator code'}</label>
+            <input
+              id="totp"
+              className="inp"
+              autoFocus
+              inputMode={twoFactor.recovery ? 'text' : 'numeric'}
+              autoComplete="one-time-code"
+              value={totp}
+              onChange={(e) => setTotp(normaliseCode(e.target.value, twoFactor.recovery))}
+              required
+              style={{ marginBottom: 8, minHeight: 44, fontSize: 20, letterSpacing: twoFactor.recovery ? 2 : 6 }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+              <button type="button" className="link" onClick={() => { dispatch({ type: 'toggle_recovery' }); setTotp(''); setErr(null); }}>
+                {twoFactor.recovery ? 'Use the authenticator code' : 'Use a recovery code'}
+              </button>
+              <button type="button" className="link" onClick={() => { dispatch({ type: 'back' }); setTotp(''); setErr(null); }}>
+                Back
+              </button>
+            </div>
+          </>
+        ) : mode === 'password' ? (
           <>
             <label className="lbl" htmlFor="login">Email or mobile</label>
             <input id="login" className="inp" autoComplete="username" value={id} onChange={(e) => setId(e.target.value)} required style={{ marginBottom: 12 }} />
@@ -93,8 +132,8 @@ function LoginForm() {
           </>
         )}
         {err && <div className="note pr" role="alert" style={{ marginBottom: 12 }}>{err}</div>}
-        <Button type="submit" variant="primary" disabled={busy || (mode === 'otp' && (mobile.replace(/\D/g, '').length < 10 || (sent && code.length !== 6)))} style={{ width: '100%', minHeight: 44 }}>
-          {busy ? 'Please wait…' : mode === 'otp' ? (sent ? 'Verify and sign in' : 'Send code') : 'Sign in'}
+        <Button type="submit" variant="primary" disabled={busy || (twoFactor ? !codeComplete(totp, twoFactor.recovery) : mode === 'otp' && (mobile.replace(/\D/g, '').length < 10 || (sent && code.length !== 6)))} style={{ width: '100%', minHeight: 44 }}>
+          {busy ? 'Please wait…' : twoFactor ? 'Verify and sign in' : mode === 'otp' ? (sent ? 'Verify and sign in' : 'Send code') : 'Sign in'}
         </Button>
       </form>
     </div>

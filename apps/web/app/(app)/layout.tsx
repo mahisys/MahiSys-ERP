@@ -51,6 +51,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         onClose={() => setAccount(false)}
         actions={
           <>
+            <Button onClick={() => { setAccount(false); router.push('/account'); }}>My account</Button>
             <Button onClick={() => router.push('/operator')}>Operator screen</Button>
             <Button
               variant="primary"
@@ -67,6 +68,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <div className="sub" style={{ marginTop: 0 }}>
           Roles: {me.data?.roles.map((r) => r.role.replace(/_/g, ' ')).join(', ') || '—'}
         </div>
+        {me.data?.roles.some((r) => r.role === 'system_admin' || r.role === 'owner') && !me.data.totp_enabled && (
+          <div className="note pa" style={{ marginTop: 10 }}>
+            Two-factor authentication is off. Turn it on in My account.
+          </div>
+        )}
       </Modal>
     </AppShell>
   );
