@@ -10,7 +10,7 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 | 2 | Standalone vs Business OS pack | Standalone repo. |
 | 3 | Stack | MahiSys HRMS repo was not available, so SPEC §3.2 stack. |
 | 4 | GSP | `MockGspAdapter` until chosen. |
-| 5 | WhatsApp provider | `MockMessagingAdapter` until chosen. |
+| 5 | WhatsApp provider | Meta WhatsApp Cloud API direct (`WHATSAPP_ADAPTER=meta`), no BSP. SMS through MSG91, email over SMTP. Mock when not configured. |
 | 6 | Tally | Optional export adapter built: `GET /accounts/tally-export` (Tally XML). Outstanding import from Tally is not built. |
 | 7 | Machine / IoT | Adapter interface only (not built yet). |
 | 8 | First preset | Machined and auto components (seed data). |
@@ -48,6 +48,15 @@ SPEC.md wins over this file. This file records (a) choices made where the spec w
 - **G5. Secrets.** Secret Manager holds the database URL, `SECRETS_KEY` and webhook tokens. Nothing secret goes in environment variables or images.
 - **G6. Migrations and bootstrap** run as Cloud Run jobs from the `migrate` image. `bootstrap.js` creates the company and first admin with no demo data.
 - **G7. Images.** The Prisma client is generated inside `@mahisys/db` (`generated/client`), so the pruned `pnpm deploy` bundle used by the API image contains it. CI builds both images and smoke-tests them on every push.
+
+## Messaging, two-factor, costing, GST (2 Dec 2026)
+
+- **M1. Messaging adapters** live in `packages/integrations/src/messaging/providers.ts` and are chosen by `messagingFromEnv`. Request shapes follow the providers' public APIs (Meta Cloud API v21, MSG91 Flow v5) and are marked ASSUMPTION: verify against current provider docs at go-live.
+- **M2. Meta inbound webhook** `GET|POST /webhooks/whatsapp/meta`. GET answers the verify-token handshake. POST is accepted only with a valid `X-Hub-Signature-256` over the raw body (Nest `rawBody: true`). Messages go through the same inbound handling as the generic webhook.
+- **M3. OTP** is sent by SMS template `otp` (`params.code`). A provider failure is logged without the code; the API still answers `sent: true`, so it never reveals whether a number exists.
+- **M4. TOTP two-factor** (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step). The secret is encrypted with `SECRETS_KEY`. Eight single-use recovery codes are stored hashed. Login returns a signed challenge valid 5 minutes.
+- **M5. Standard cost per element.** At work-order creation the cost sheet (released BOM, routing, work-centre rates, overhead %, no packing, freight or margin) is stored in `work_order.standard_breakdown`. Job cost compares it element by element with actual. `standard_cost_paise` (item standard × qty) is unchanged and still drives FG valuation and the close variance.
+- **M6. GSTR-1 JSON** `GET /gst/gstr1/json?period=YYYY-MM[&gstin=]` builds b2b, b2cs, cdnr and hsn in the GST offline-tool shape (rupees, dd-mm-yyyy dates, fp MMYYYY). Unregistered-customer notes (cdnur) and b2cl are reported as warnings, not exported. Flagged needs_verification: check against the current GSTN schema before uploading.
 
 ## Known gaps (to close in hardening, SPEC §16 step 16)
 
@@ -121,4 +130,5 @@ Domain package (`packages/domain`, each marked in code): see the list in `packag
 | ts-node | dev | Run scripts (seed, demo data). |
 | playwright-core | api | Server-side HTML → PDF for invoices (SPEC §3.2). Drives an installed Chromium (`CHROMIUM_PATH`) and downloads no browsers. |
 | @google-cloud/storage | integrations | Cloud Storage adapter for files on Google Cloud (Cloud Run has no persistent disk). |
+| nodemailer | integrations | Email over SMTP for the email channel (any provider). |
 | qrcode-generator | api | Draws the signed e-invoice QR as an inline SVG on the PDF (same library as the web app; no native dependencies). |

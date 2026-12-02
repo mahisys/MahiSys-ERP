@@ -19,7 +19,7 @@ One instance per customer (SPEC §3.1): every customer gets their own database, 
 
 - **Region:** `asia-south1` (Mumbai) by default, so data stays in India. Change it with `REGION=`.
 - **Only the web service is public.** The API accepts internal traffic only. The browser calls `/api/*` on the web origin, and the web server forwards those calls over the VPC.
-- **Inbound webhooks** (WhatsApp, machine gateway) also come in through the web URL: `https://<web>/api/webhooks/whatsapp?token=…`.
+- **Inbound webhooks** (WhatsApp, machine gateway) also come in through the web URL. Meta WhatsApp: `https://<web>/api/webhooks/whatsapp/meta` (signature-checked with the app secret). Machine gateway: `https://<web>/api/webhooks/…?token=…`.
 - **The API runs as exactly one instance** with CPU always allocated, because the outbox, SLA timers, IRN retries and daily jobs run inside it (`docs/DECISIONS.md` D5). During a deploy, old and new revisions overlap for a few seconds. Event consumers and notifications are idempotent, so nothing is sent twice.
 - **PDFs** are rendered inside the API container by the Chromium installed in the image.
 
@@ -27,7 +27,29 @@ One instance per customer (SPEC §3.1): every customer gets their own database, 
 
 - A Google Cloud project with billing enabled, and the `gcloud` CLI signed in as a user with Owner, or with Editor plus Security Admin, on that project.
 - `openssl` and `git` on the machine running the scripts.
-- **For a live customer:** a GSP account (e-invoice and e-way bill) and a WhatsApp Business provider. Until those adapters exist, deploy only as staging (`STAGING=1`). In production mode the API refuses to start with mock adapters.
+- **For a live customer:**
+  - a GSP account for e-invoice and e-way bill. The GSP adapter is written once the GSP is chosen; until then deploy as staging (`STAGING=1`);
+  - WhatsApp: a Meta WhatsApp Business account with a phone number, a permanent system-user token and approved templates;
+  - SMS for shop-floor sign-in: an MSG91 account with DLT-registered OTP (and optionally alert) templates;
+  - email (optional): any SMTP server.
+- In production mode the API refuses to start while the GSP, WhatsApp or SMS is still a mock.
+
+## Messaging providers
+
+Run once per channel, then deploy again. Values are typed at hidden prompts and stored in Secret Manager:
+
+```bash
+PROJECT_ID=my-project deploy/gcp/messaging.sh precision whatsapp
+PROJECT_ID=my-project deploy/gcp/messaging.sh precision sms
+PROJECT_ID=my-project deploy/gcp/messaging.sh precision email
+```
+
+- `deploy.sh` switches each channel from the mock to the real provider when its settings exist.
+- For WhatsApp, the script prints the callback URL and how to read the verify token for the Meta webhook settings.
+- Template shapes the adapters expect:
+  - WhatsApp alert template: one body variable `{{1}}`;
+  - WhatsApp action template (optional): `{{1}}` plus up to three quick-reply buttons;
+  - MSG91 OTP flow: variable `##otp##`; alert flow: `##message##`.
 
 ## First deployment of a customer
 

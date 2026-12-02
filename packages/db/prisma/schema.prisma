@@ -176,7 +176,9 @@ model user {
   email          String?   @unique
   mobile         String?   @unique
   password_hash  String?
-  totp_secret    String?
+  totp_secret    String?   // AES-GCM encrypted (SECRETS_KEY)
+  totp_enabled   Boolean   @default(false)
+  totp_recovery  String[]  // sha256 of unused recovery codes
   locale         String    @default("en")
   realm          String    @default("staff") // staff | customer | vendor
   party_id       String?   @db.Uuid          // portal users: their customer/vendor
@@ -1548,6 +1550,7 @@ model work_order {
   status         String   @default("draft") // draft | released | in_progress | completed | closed | cancelled
   fg_lot_id      String?  @db.Uuid
   standard_cost_paise BigInt @default(0)
+  standard_breakdown Json   @default("{}") // per element, paise strings (from the cost sheet at release)
   actual_cost    Json     @default("{}")
   source_type    String?
   source_id      String?

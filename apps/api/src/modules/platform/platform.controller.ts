@@ -21,8 +21,32 @@ export class AuthController {
   async login(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
     const b = parse(z.object({ login: z.string().min(3), password: z.string().min(1) }), body);
     const r = await this.auth.login(b.login, b.password, req.ip, req.headers['user-agent']);
+    if ('token' in r) res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/' });
+    return r;
+  }
+
+  /** Second step when the account has two-factor sign-in: the 6-digit code or a recovery code. */
+  @Public() @Post('totp/verify')
+  async totpVerify(@Body() body: unknown, @Req() req: any, @Res({ passthrough: true }) res: any) {
+    const b = parse(z.object({ challenge: z.string().min(10), code: z.string().min(6).max(20) }), body);
+    const r = await this.auth.verifyTotpLogin(b.challenge, b.code, req.ip, req.headers['user-agent']);
     res.cookie('sid', r.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/' });
     return r;
+  }
+
+  @Post('totp/setup')
+  totpSetup() {
+    return this.auth.totpSetup(actor().userId);
+  }
+
+  @Post('totp/enable')
+  totpEnable(@Body() body: unknown) {
+    return this.auth.totpEnable(actor().userId, parse(z.object({ code: z.string().regex(/^\d{6}$/) }), body).code);
+  }
+
+  @Post('totp/disable')
+  totpDisable(@Body() body: unknown) {
+    return this.auth.totpDisable(actor().userId, parse(z.object({ code: z.string().regex(/^\d{6}$/) }), body).code);
   }
 
   @Public() @Post('otp/request')
@@ -66,7 +90,8 @@ export class AuthController {
     ]);
     const allPlants = a.roles.some((r) => r.plantId === null);
     const myPlants = allPlants ? plants : plants.filter((p) => a.roles.some((r) => r.plantId === p.id));
-    return { id: a.userId, name: a.name, realm: a.realm, roles: a.roles, company, plants: myPlants, permissions: [...a.permissions.entries()].map(([k, scope]) => ({ key: k, scope })) };
+    const totp = (await this.prisma.user.findUnique({ where: { id: a.userId }, select: { totp_enabled: true } }))?.totp_enabled ?? false;
+    return { id: a.userId, name: a.name, realm: a.realm, roles: a.roles, company, plants: myPlants, totp_enabled: totp, permissions: [...a.permissions.entries()].map(([k, scope]) => ({ key: k, scope })) };
   }
 }
 
@@ -198,6 +223,17 @@ export class AdminController {
   @Post('hrms/sync') @Permission('setting', 'edit')
   hrmsSync(@Body() body: any) {
     return this.hrms.sync(actor().companyId, parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), body).date);
+  }
+
+  @Get('users/all') @Permission('user', 'view')
+  async allUsers() {
+    const rows = await this.prisma.user.findMany({ where: { company_id: actor().companyId }, include: { role_assignments: true }, orderBy: { name: 'asc' } });
+    return rows.map((u) => ({ id: u.id, name: u.name, email: u.email, mobile: u.mobile, locale: u.locale, realm: u.realm, active: u.active, last_login_at: u.last_login_at, totp_enabled: u.totp_enabled, roles: u.role_assignments.map((r) => ({ role_code: r.role_code, plant_id: r.plant_id })) }));
+  }
+
+  @Get('roles')
+  roles() {
+    return this.prisma.role.findMany({ where: { company_id: actor().companyId }, select: { code: true, name: true, head_role: true }, orderBy: { name: 'asc' } });
   }
 
   /** Create a staff user with roles per plant (system admin). */

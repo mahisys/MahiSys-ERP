@@ -68,7 +68,20 @@ describe('production config check', () => {
   it('refuses to start in production without secrets, origin or a real GSP', async () => {
     const { checkProductionEnv } = await import('../src/main');
     expect(checkProductionEnv({ NODE_ENV: 'development' })).toEqual([]);
-    expect(checkProductionEnv({ NODE_ENV: 'production', DATABASE_URL: 'x' }).length).toBe(3);
+    expect(checkProductionEnv({ NODE_ENV: 'production', DATABASE_URL: 'x' }).length).toBe(4);
     expect(checkProductionEnv({ NODE_ENV: 'production', DATABASE_URL: 'x', SECRETS_KEY: 'k'.repeat(44), WEB_ORIGIN: 'https://erp.example', ALLOW_MOCK_ADAPTERS: 'true' })).toEqual([]);
+  });
+});
+
+describe('TOTP (RFC 6238)', () => {
+  it('matches the RFC test vector and accepts ±1 step', async () => {
+    const { base32Encode, totp, verifyTotp, hotp } = await import('../src/common/totp');
+    // RFC 6238 Appendix B (SHA-1 secret "12345678901234567890"), T = 59 s → 94287082 (8 digits) → last 6: 287082
+    const secret = base32Encode(Buffer.from('12345678901234567890'));
+    expect(totp(secret, new Date(59_000))).toBe('287082');
+    expect(hotp(Buffer.from('12345678901234567890'), 0)).toBe('755224'); // RFC 4226 vector
+    expect(verifyTotp(secret, '287082', new Date(59_000 + 30_000))).toBe(true);
+    expect(verifyTotp(secret, '287082', new Date(59_000 + 90_000))).toBe(false);
+    expect(verifyTotp(secret, 'abc', new Date())).toBe(false);
   });
 });

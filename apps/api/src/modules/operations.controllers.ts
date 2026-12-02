@@ -2,9 +2,10 @@
  * HTTP controllers for the business modules. Each endpoint declares its permission
  * (enforced server-side by PermissionGuard) and delegates to the module service.
  */
-import { Body, Controller, ForbiddenException, Get, Inject, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { StorageAdapter } from '@mahisys/integrations';
+import { MetaWhatsAppAdapter, StorageAdapter } from '@mahisys/integrations';
+import { buildGstr1Json } from '@mahisys/domain';
 import { STORAGE } from './files/files.controller';
 import { PrismaService } from '../common/prisma.service';
 import { actor, assertPlantScope, can } from '../common/context';
@@ -892,6 +893,28 @@ export class GstReturnsController {
     return { period: { from, to }, b2b, hsn: [...hsn.values()], needs_verification: true };
   }
 
+  /** GSTR-1 in the GST portal offline-tool JSON format for one month and one GSTIN (needs CA verification). */
+  @Get('gstr1/json') @Permission('invoice', 'export')
+  async gstr1Json(@Query('period') period: string, @Query('gstin') gstin?: string) {
+    const a = actor();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period ?? '')) fail('validation', 'period must be YYYY-MM');
+    const reg = await this.prisma.gst_registration.findFirst({ where: { company_id: a.companyId, ...(gstin ? { gstin } : { is_default: true }) } });
+    if (!reg) fail('not_found', 'No GST registration found');
+    const [y, m] = period.split('-').map(Number);
+    const from = `${period}-01`;
+    const to = `${period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+    const invs = await this.prisma.invoice.findMany({ where: { company_id: a.companyId, gst_registration_id: reg!.id, status: 'saved', doc_date: { gte: d(from), lte: d(to) } }, include: { lines: true }, orderBy: [{ doc_date: 'asc' }, { doc_no: 'asc' }] });
+    const custs = await this.prisma.customer.findMany({ where: { id: { in: invs.map((i) => i.customer_id) } } });
+    const docs = invs.map((i) => ({
+      kind: (i.doc_type === 'CRN' ? 'credit_note' : i.doc_type === 'DBN' ? 'debit_note' : 'invoice') as 'invoice' | 'credit_note' | 'debit_note',
+      docNo: i.doc_no, docDate: istDate(i.doc_date), totalPaise: i.total_paise, placeOfSupply: i.place_of_supply,
+      customerGstin: custs.find((c) => c.id === i.customer_id)?.gstin ?? null,
+      lines: i.lines.map((l) => ({ hsn: l.hsn, description: l.description, uqc: l.uom, qty: Number(l.qty), ratePercent: Number(l.gst_percent), taxablePaise: l.taxable_paise, igstPaise: l.igst_paise, cgstPaise: l.cgst_paise, sgstPaise: l.sgst_paise })),
+    }));
+    const { json, warnings } = buildGstr1Json({ gstin: reg!.gstin, period, docs });
+    return { file_name: `GSTR1_${reg!.gstin}_${period.replace('-', '')}.json`, json, warnings, document_count: docs.length, needs_verification: true };
+  }
+
   @Get('gstr3b') @Permission('invoice', 'export')
   async gstr3b(@Query('from') from: string, @Query('to') to: string) {
     const a = actor();
@@ -968,6 +991,35 @@ export class WebhookController {
   async whatsapp(@Body() body: any, @Query('token') token: string) {
     if (!process.env.WHATSAPP_WEBHOOK_TOKEN || token !== process.env.WHATSAPP_WEBHOOK_TOKEN) throw new ForbiddenException({ error: 'forbidden', message: 'Bad webhook token' });
     const b = parse(z.object({ from: z.string(), text: z.string().optional(), buttonId: z.string().optional() }), body);
+    return this.inbound(b.from, b.text, b.buttonId);
+  }
+
+  /** Meta Cloud API webhook verification handshake (GET with hub.challenge). */
+  @Public() @Get('whatsapp/meta')
+  metaVerify(@Query('hub.mode') mode: string, @Query('hub.verify_token') verify: string, @Query('hub.challenge') challenge: string, @Res() res: any) {
+    if (mode === 'subscribe' && process.env.WHATSAPP_VERIFY_TOKEN && verify === process.env.WHATSAPP_VERIFY_TOKEN) return res.status(200).type('text/plain').send(challenge);
+    return res.status(403).send('forbidden');
+  }
+
+  /** Meta Cloud API inbound messages; signature checked with the app secret over the raw body. */
+  @Public() @Post('whatsapp/meta')
+  async metaInbound(@Req() req: any, @Body() body: any) {
+    const secret = process.env.WHATSAPP_APP_SECRET;
+    if (!secret || !req.rawBody || !MetaWhatsAppAdapter.verifySignature(req.rawBody, req.headers['x-hub-signature-256'], secret)) throw new ForbiddenException({ error: 'forbidden', message: 'Bad signature' });
+    const replies = [];
+    for (const m of MetaWhatsAppAdapter.parseWebhook(body)) {
+      try {
+        replies.push(await this.inbound(m.from, m.text, m.buttonId));
+      } catch (e: any) {
+        replies.push({ reply: e?.message ?? 'error' });
+      }
+    }
+    return { ok: true, handled: replies.length };
+  }
+
+  /** Shared inbound handling: task button taps, vendor return dates, document questions. */
+  async inbound(from: string, text?: string, buttonId?: string): Promise<{ reply: string }> {
+    const b = { from, text, buttonId };
     const user = await this.prisma.user.findFirst({ where: { mobile: b.from, active: true } });
     if (!user) {
       // A vendor replying with a date commits the return date of their open challan (SPEC §8.8).

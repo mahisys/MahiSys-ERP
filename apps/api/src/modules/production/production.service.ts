@@ -1,4 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { computeCostSheet } from '@mahisys/domain';
+import { SalesService } from '../sales/sales.service';
 import { randomBytes } from 'crypto';
 import { computeOee, mulQtyRate, roundHalfUp } from '@mahisys/domain';
 import { PrismaService, Tx } from '../../common/prisma.service';
@@ -32,6 +35,7 @@ export class ProductionService {
     private readonly stock: StockService,
     private readonly stores: StoresService,
     private readonly clock: Clock,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   async createWorkOrder(tx: Tx, companyId: string, p: { plant_id: string; item_id: string; qty: number; planned_start?: string; planned_end?: string; sales_order_id?: string; sales_order_line_id?: string; source_type?: string; source_id?: string }) {
@@ -40,11 +44,12 @@ export class ProductionService {
     const routing = await tx.routing.findFirst({ where: { item_id: item.id, status: 'released' } });
     const docDate = d(istDate(this.clock.now()));
     const docNo = await this.series.next(tx, companyId, 'work_order', p.plant_id, docDate);
+    const standardBreakdown = await this.standardBreakdown(tx, companyId, item.id, p.qty);
     const wo = await tx.work_order.create({
       data: {
         company_id: companyId, plant_id: p.plant_id, doc_no: docNo, doc_date: docDate, item_id: item.id, qty: dec(p.qty), uom: item.uom, bom_id: bom?.id, routing_id: routing?.id,
         sales_order_id: p.sales_order_id, sales_order_line_id: p.sales_order_line_id, planned_start: p.planned_start ? d(p.planned_start) : null, planned_end: p.planned_end ? d(p.planned_end) : null,
-        standard_cost_paise: mulQtyRate(p.qty, item.standard_cost_paise), actual_cost: ZERO_COST as any, source_type: p.source_type ?? (p.sales_order_id ? 'sales_order' : null), source_id: p.source_id ?? p.sales_order_id, created_by: actorId(),
+        standard_cost_paise: mulQtyRate(p.qty, item.standard_cost_paise), actual_cost: ZERO_COST as any, standard_breakdown: standardBreakdown, source_type: p.source_type ?? (p.sales_order_id ? 'sales_order' : null), source_id: p.source_id ?? p.sales_order_id, created_by: actorId(),
         materials: { create: (bom?.lines ?? []).filter((l) => l.line_kind !== 'by_product' && l.line_kind !== 'jobwork').map((l) => ({ item_id: l.child_item_id, required_qty: dec((p.qty * num(l.qty) * (1 + num(l.scrap_percent) / 100)) / num(bom!.base_qty)), uom: l.uom })) },
       },
       include: { materials: true },
@@ -52,6 +57,23 @@ export class ProductionService {
     await this.audit.record(tx, 'work_order', wo.id, 'create', undefined, wo);
     await this.bus.emit(tx, { type: 'work_order.drafted', companyId, plantId: p.plant_id, entityType: 'work_order', entityId: wo.id, payload: { doc_no: docNo, item_code: item.code, qty: p.qty, related: p.sales_order_id ? [{ type: 'sales_order', id: p.sales_order_id }] : [] } });
     return wo;
+  }
+
+  /**
+   * Standard cost per element at the time the work order is created, from the released BOM, routing and
+   * work-centre rates (the same cost sheet estimation uses). Compared element by element with actual cost.
+   */
+  async standardBreakdown(tx: Tx, companyId: string, itemId: string, qty: number): Promise<Record<string, string>> {
+    try {
+      const sales = this.moduleRef.get(SalesService, { strict: false });
+      const input = await sales.buildCostInput(tx, companyId, itemId, qty, { packingPerUnitPaise: 0n, freightPerUnitPaise: 0n, marginPercent: 0 });
+      const t = computeCostSheet(input).totals;
+      const out = { material: t.material, machine: t.machine, labour: t.labour, jobwork: t.jobWork, overhead: t.overhead };
+      const total = Object.values(out).reduce((a, b) => a + b, 0n);
+      return Object.fromEntries([...Object.entries(out), ['total', total]].map(([k, v]) => [k, v.toString()]));
+    } catch {
+      return {};
+    }
   }
 
   /** Release: job cards with QR for every routing operation, issue list to stores (SPEC §11 B). */

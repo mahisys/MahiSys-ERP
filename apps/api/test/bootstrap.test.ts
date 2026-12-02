@@ -62,4 +62,37 @@ describe('production bootstrap and user management', () => {
     expect((await st.put(`/admin/users/${acc.body.id}`).set(H).send({ active: false })).status).toBe(200);
     expect((await st.get('/home').set({ Authorization: `Bearer ${accLogin.body.token}` })).status).toBe(401);
   });
+
+  it('two-factor sign-in: setup, enable with recovery codes, login needs the code, recovery code works once, disable', async () => {
+    const st = request(app.getHttpServer());
+    const { totp } = await import('../src/common/totp');
+    const login = await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' });
+    const H = { Authorization: `Bearer ${login.body.token}` };
+    const setup = await st.post('/auth/totp/setup').set(H);
+    expect(setup.body.otpauth_url).toMatch(/^otpauth:\/\/totp\/MahiSys%20ERP:/);
+    expect((await st.post('/auth/totp/enable').set(H).send({ code: '000000' })).status).toBe(422);
+    const en = await st.post('/auth/totp/enable').set(H).send({ code: totp(setup.body.secret) });
+    expect(en.body.recovery_codes).toHaveLength(8);
+    expect((await st.get('/auth/me').set(H)).body.totp_enabled).toBe(true);
+    // password alone no longer gives a session
+    const step1 = await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' });
+    expect(step1.body.totp_required).toBe(true);
+    expect(step1.body.token).toBeUndefined();
+    expect((await st.post('/auth/totp/verify').send({ challenge: step1.body.challenge, code: '123456' })).status).toBe(401);
+    expect((await st.post('/auth/totp/verify').send({ challenge: step1.body.challenge + 'x', code: totp(setup.body.secret) })).status).toBe(401);
+    const ok = await st.post('/auth/totp/verify').send({ challenge: step1.body.challenge, code: totp(setup.body.secret) });
+    expect(ok.status).toBe(201);
+    expect(ok.body.token).toBeTruthy();
+    // a recovery code works exactly once
+    const s2 = await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' });
+    expect((await st.post('/auth/totp/verify').send({ challenge: s2.body.challenge, code: en.body.recovery_codes[0] })).status).toBe(201);
+    const s3 = await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' });
+    expect((await st.post('/auth/totp/verify').send({ challenge: s3.body.challenge, code: en.body.recovery_codes[0] })).status).toBe(401);
+    const H2 = { Authorization: `Bearer ${ok.body.token}` };
+    expect((await st.post('/auth/totp/disable').set(H2).send({ code: totp(setup.body.secret) })).status).toBe(201);
+    expect((await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' })).body.token).toBeTruthy();
+    const all = await st.get('/admin/users/all').set(H2);
+    expect(all.body.find((u: any) => u.email === 'it@acme.example').roles[0].role_code).toBe('system_admin');
+    expect((await st.get('/admin/roles').set(H2)).body.length).toBeGreaterThan(20);
+  });
 });

@@ -94,6 +94,12 @@ export class FinanceService {
     const wo = await this.prisma.work_order.findUniqueOrThrow({ where: { id: woId } });
     const c = wo.actual_cost as any;
     const actual = ['material', 'machine', 'labour', 'jobwork'].reduce((s, k) => s + BigInt(c?.[k] ?? 0), 0n);
-    return { doc_no: wo.doc_no, status: wo.status, qty: wo.qty, good_qty: wo.good_qty, standard_paise: wo.standard_cost_paise, actual_paise: actual, breakdown: c, variance_paise: actual - wo.standard_cost_paise };
+    const std = (wo.standard_breakdown ?? {}) as Record<string, string>;
+    const elements = ['material', 'machine', 'labour', 'jobwork', 'overhead'].map((k) => {
+      const s = BigInt(std[k] ?? 0);
+      const a = BigInt(c?.[k] ?? 0);
+      return { element: k, standard_paise: s.toString(), actual_paise: a.toString(), variance_paise: (a - s).toString() };
+    });
+    return { doc_no: wo.doc_no, status: wo.status, qty: wo.qty, good_qty: wo.good_qty, standard_paise: wo.standard_cost_paise, actual_paise: actual, breakdown: c, standard_breakdown: std, elements, variance_paise: actual - wo.standard_cost_paise };
   }
 }

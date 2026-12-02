@@ -1,6 +1,11 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as argon2 from 'argon2';
-import { randomBytes, createHash, randomInt } from 'crypto';
+import { randomBytes, createHash, createHmac, randomInt, timingSafeEqual } from 'crypto';
+import { newTotpSecret, otpauthUrl, verifyTotp } from '../../common/totp';
+import { decryptSecret, encryptSecret } from '../../common/secrets';
+import { Inject } from '@nestjs/common';
+import type { MessagingAdapter } from '@mahisys/integrations';
+import { MESSAGING_ADAPTERS } from './notification.service';
 import { PrismaService } from '../../common/prisma.service';
 import { Actor } from '../../common/context';
 import { Clock } from '../../common/clock';
@@ -19,7 +24,7 @@ export class AuthService {
   /** Last OTP issued per mobile — exposed only to the mock SMS adapter in tests. */
   readonly lastOtp = new Map<string, string>();
 
-  constructor(private readonly prisma: PrismaService, private readonly clock: Clock, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly clock: Clock, private readonly audit: AuditService, @Inject(MESSAGING_ADAPTERS) private readonly messaging: Record<string, MessagingAdapter>) {}
 
   static hash(pw: string) {
     return argon2.hash(pw, { type: argon2.argon2id });
@@ -42,7 +47,77 @@ export class AuthService {
       throw new UnauthorizedException({ error: 'bad_credentials', message: 'Wrong login or password' });
     }
     this.attempts.delete(login);
+    if (user.totp_enabled) return { totp_required: true as const, challenge: this.signChallenge(user.id) };
     return this.createSession(user.id, ip, device);
+  }
+
+  // ── Two-factor (TOTP) for admins (SPEC §3.2) ──
+  private challengeKey() {
+    return createHash('sha256').update(`totp-challenge:${process.env.SECRETS_KEY || 'dev-only-secret-change-me'}`).digest();
+  }
+
+  /** Short-lived (5 min) signed proof that the password step passed. */
+  signChallenge(userId: string) {
+    const body = Buffer.from(JSON.stringify({ u: userId, e: Date.now() + 5 * 60000 })).toString('base64url');
+    return `${body}.${createHmac('sha256', this.challengeKey()).update(body).digest('base64url')}`;
+  }
+
+  private readChallenge(challenge: string): string {
+    const [body, mac] = challenge.split('.');
+    const want = createHmac('sha256', this.challengeKey()).update(body ?? '').digest('base64url');
+    if (!body || !mac || mac.length !== want.length || !timingSafeEqual(Buffer.from(mac), Buffer.from(want))) throw new UnauthorizedException({ error: 'bad_challenge', message: 'Sign in again' });
+    const { u, e } = JSON.parse(Buffer.from(body, 'base64url').toString());
+    if (Date.now() > e) throw new UnauthorizedException({ error: 'challenge_expired', message: 'Took too long; sign in again' });
+    return u;
+  }
+
+  async verifyTotpLogin(challenge: string, code: string, ip?: string, device?: string) {
+    const userId = this.readChallenge(challenge);
+    this.rateLimit(`totp:${userId}`);
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!u.active || !u.totp_enabled || !u.totp_secret) throw new UnauthorizedException({ error: 'bad_challenge', message: 'Sign in again' });
+    const clean = code.replace(/[\s-]/g, '');
+    let ok = verifyTotp(decryptSecret(u.totp_secret), clean, this.clock.now());
+    if (!ok && clean.length >= 10) {
+      const h = sha(clean.toLowerCase());
+      if (u.totp_recovery.includes(h)) {
+        ok = true;
+        await this.prisma.user.update({ where: { id: u.id }, data: { totp_recovery: u.totp_recovery.filter((x) => x !== h) } });
+      }
+    }
+    if (!ok) {
+      this.bump(`totp:${userId}`);
+      throw new UnauthorizedException({ error: 'bad_code', message: 'Wrong code' });
+    }
+    this.attempts.delete(`totp:${userId}`);
+    return this.createSession(u.id, ip, device);
+  }
+
+  async totpSetup(userId: string) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (u.totp_enabled) fail('totp_enabled', 'Two-factor sign-in is already on; turn it off first to reset it');
+    const secret = newTotpSecret();
+    await this.prisma.user.update({ where: { id: userId }, data: { totp_secret: encryptSecret(secret) } });
+    return { secret, otpauth_url: otpauthUrl(secret, u.email ?? u.mobile ?? u.name) };
+  }
+
+  async totpEnable(userId: string, code: string) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!u.totp_secret) fail('totp_not_setup', 'Start the setup first');
+    if (!verifyTotp(decryptSecret(u.totp_secret!), code, this.clock.now())) fail('bad_code', 'That code is not right; check the time on your phone', 'code');
+    const recovery = Array.from({ length: 8 }, () => randomBytes(5).toString('hex'));
+    await this.prisma.user.update({ where: { id: userId }, data: { totp_enabled: true, totp_recovery: recovery.map((c) => sha(c)) } });
+    await this.prisma.$transaction((tx) => this.audit.record(tx, 'user', userId, 'totp_enabled'));
+    return { ok: true, recovery_codes: recovery };
+  }
+
+  async totpDisable(userId: string, code: string) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!u.totp_enabled || !u.totp_secret) fail('totp_off', 'Two-factor sign-in is not on');
+    if (!verifyTotp(decryptSecret(u.totp_secret!), code, this.clock.now())) fail('bad_code', 'That code is not right', 'code');
+    await this.prisma.user.update({ where: { id: userId }, data: { totp_enabled: false, totp_secret: null, totp_recovery: [] } });
+    await this.prisma.$transaction((tx) => this.audit.record(tx, 'user', userId, 'totp_disabled'));
+    return { ok: true };
   }
 
   async requestOtp(mobile: string) {
@@ -52,6 +127,12 @@ export class AuthService {
     const code = String(randomInt(100000, 999999));
     this.lastOtp.set(mobile, code);
     await this.prisma.otp_challenge.create({ data: { mobile, code_hash: sha(code), expires_at: new Date(this.clock.now().getTime() + 5 * 60000) } });
+    try {
+      await this.messaging.sms.send({ to: mobile, template: 'otp', params: { code } });
+    } catch (e: any) {
+      // Never log the code itself.
+      console.error(JSON.stringify({ level: 'error', msg: 'otp sms failed', error: String(e?.message ?? e) }));
+    }
     return { sent: true };
   }
 

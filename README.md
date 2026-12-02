@@ -35,7 +35,7 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
 ## What is built
 
 **Platform**
-- Auth: password with argon2, OTP for shop-floor roles, hashed sessions.
+- Auth: password with argon2, OTP by SMS for shop-floor roles, TOTP two-factor with recovery codes, hashed sessions.
 - Role, resource and action permissions enforced on the server, with plant scope and field-level masking.
 - Full audit trail.
 - Effective-dated settings.
@@ -74,6 +74,8 @@ pnpm dev:web                              # http://localhost:3000  — sign in r
   - raise against an invoice or vendor bill with only the quantities still returnable;
   - choose what happens to the goods (QC hold, rejected, or a rate credit with no goods), with a live GST preview;
   - credit notes get their own IRN; debit notes tell the vendor on WhatsApp.
+- Messaging: Meta WhatsApp Cloud API (templates, quick-reply buttons, signed inbound webhook), MSG91 SMS, SMTP email; each falls back to a mock until configured.
+- GSTR-1 JSON in the GST offline-tool format (b2b, b2cs, cdnr, hsn). Standard vs actual job cost per element.
 - Owner dashboard read model and a "Where is SO-2284?" query handler; WhatsApp inbound webhook; customer and vendor portals; compliance calendar.
 
 ## Deploying
@@ -82,7 +84,7 @@ Google Cloud (Cloud Run, Cloud SQL, Cloud Storage, Secret Manager): see `deploy/
 
 ## Tests
 
-- `pnpm --filter @mahisys/domain test`: 183 unit tests.
+- `pnpm --filter @mahisys/domain test`: 188 unit tests.
 - `pnpm --filter @mahisys/api test`: integration tests on real Postgres with a fake clock and the mock GSP. They cover:
   - flows A, B, C and F of SPEC §11 end to end;
   - the accounting invariants;
@@ -93,8 +95,7 @@ Google Cloud (Cloud Run, Cloud SQL, Cloud Storage, Secret Manager): see `deploy/
 
 ## Not built yet (next steps in build order)
 
-- Real GSP and WhatsApp provider adapters (pending provider choice).
-- GSTR JSON in the portal upload format.
+- Real GSP adapter (pending the GSP choice; the interface and mock exist).
 - Real machine gateway (MQTT) and weighbridge drivers. The interfaces and the ingest endpoint exist.
 - BullMQ for high-volume jobs.
 - Performance hardening at 100k rows.

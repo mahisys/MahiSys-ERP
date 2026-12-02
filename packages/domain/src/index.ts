@@ -24,3 +24,4 @@ export * from './vendorRating';
 export * from './quality';
 export * from './jobwork';
 export * from './words';
+export * from './gstr1';

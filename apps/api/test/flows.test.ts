@@ -272,6 +272,11 @@ describe('end-to-end flows on seed data', () => {
     expect(c.whatsapp.sent.some((m) => m.to === '9200000001')).toBe(true); // customer notified
     ok(await c.as('dispatch_clerk').get(`/dispatch/invoices/${res.invoice.id}/print`));
     ids.invoice = res.invoice.id;
+    const g1 = ok(await c.as('accountant').get('/gst/gstr1/json?period=2026-12'));
+    const g1Inv = g1.json.b2b.flatMap((x: any) => x.inv).find((i: any) => i.inum === 'INV/26-27/01127');
+    expect(g1Inv).toMatchObject({ idt: '01-12-2026', rchrg: 'N', inv_typ: 'R' });
+    expect(g1Inv.val).toBe(Number(res.invoice.total_paise) / 100);
+    expect(g1.json.hsn.data.length).toBeGreaterThan(0);
 
     // Traceability: heat number forward to the customer
     const trace = ok(await c.as('quality_head').get('/stores/trace/heat/H-24-7781'));

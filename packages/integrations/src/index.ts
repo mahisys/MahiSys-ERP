@@ -6,3 +6,5 @@ export * from './hrms/types';
 export * from './tally/export';
 export * from './storage';
 export * from './devices';
+export * from './messaging/providers';
+export * from './messaging/factory';
