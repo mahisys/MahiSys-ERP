@@ -46,7 +46,7 @@ export class AuthController {
 
   @Post('totp/disable')
   totpDisable(@Body() body: unknown) {
-    return this.auth.totpDisable(actor().userId, parse(z.object({ code: z.string().regex(/^\d{6}$/) }), body).code);
+    return this.auth.totpDisable(actor().userId, parse(z.object({ code: z.string().min(6).max(40) }), body).code);
   }
 
   @Public() @Post('otp/request')

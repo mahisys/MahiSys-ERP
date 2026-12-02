@@ -75,6 +75,7 @@ export default function SettingsPage() {
             shownGroups.map((g, gi) => (
               <div key={g.prefix} style={{ marginTop: gi ? 18 : 0 }}>
                 <CardTitle>{g.label}</CardTitle>
+                <div className="stack-sm">
                 <Table<SettingKey>
                   rowKey={(k) => k.key}
                   rows={g.keys}
@@ -87,6 +88,7 @@ export default function SettingsPage() {
                     { key: 's', header: 'Status', width: 180, render: (k) => <VerifyPill row={k.current} /> },
                   ]}
                 />
+                </div>
               </div>
             ))
           )}

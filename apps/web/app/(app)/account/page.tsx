@@ -103,10 +103,10 @@ function TwoFactorCard({ enabled, admin }: { enabled: boolean; admin: boolean })
           <div className="sub" style={{ marginTop: 0, marginBottom: 12 }}>Signing in asks for a code from your authenticator app after your password.</div>
           {disabling ? (
             <>
-              <Field label="6-digit code from your authenticator app" id="tf-off"><input id="tf-off" className="inp" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(normaliseCode(e.target.value, false))} style={{ fontSize: 20, letterSpacing: 6, minHeight: 44 }} /></Field>
+              <Field label="6-digit code from your authenticator app, or a recovery code if you lost your phone" id="tf-off"><input id="tf-off" className="inp" autoComplete="one-time-code" value={code} onChange={(e) => setCode(normaliseCode(e.target.value, /[a-z]/i.test(e.target.value)))} style={{ fontSize: 20, letterSpacing: 4, minHeight: 44 }} /></Field>
               <div className="btns">
                 <Button onClick={() => { setDisabling(false); setCode(''); }}>Keep it on</Button>
-                <Button variant="primary" disabled={busy || code.length !== 6} onClick={async () => { const r = await run(async () => { await post('/auth/totp/disable', { code }); return true; }); if (r) { toast('Two-factor authentication is off.', 'ok'); setDisabling(false); setCode(''); refreshMe(); } }}>Turn off</Button>
+                <Button variant="primary" disabled={busy || !(/^\d{6}$/.test(code) || code.replace(/-/g, '').length >= 10)} onClick={async () => { const r = await run(async () => { await post('/auth/totp/disable', { code }); return true; }); if (r) { toast('Two-factor authentication is off.', 'ok'); setDisabling(false); setCode(''); refreshMe(); } }}>Turn off</Button>
               </div>
             </>
           ) : (

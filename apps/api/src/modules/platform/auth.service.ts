@@ -114,7 +114,10 @@ export class AuthService {
   async totpDisable(userId: string, code: string) {
     const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     if (!u.totp_enabled || !u.totp_secret) fail('totp_off', 'Two-factor sign-in is not on');
-    if (!verifyTotp(decryptSecret(u.totp_secret!), code, this.clock.now())) fail('bad_code', 'That code is not right', 'code');
+    // An authenticator code, or an unused recovery code (for someone who lost the phone).
+    const clean = code.replace(/[\s-]/g, '');
+    const okCode = verifyTotp(decryptSecret(u.totp_secret!), clean, this.clock.now()) || (clean.length >= 10 && u.totp_recovery.includes(sha(clean.toLowerCase())));
+    if (!okCode) fail('bad_code', 'That code is not right', 'code');
     await this.prisma.user.update({ where: { id: userId }, data: { totp_enabled: false, totp_secret: null, totp_recovery: [] } });
     await this.prisma.$transaction((tx) => this.audit.record(tx, 'user', userId, 'totp_disabled'));
     return { ok: true };

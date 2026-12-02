@@ -217,3 +217,10 @@ td.wrap{white-space:normal}
 @media (max-width:900px){
   .pop{position:fixed;left:16px;right:16px;top:auto;bottom:16px;width:auto;max-width:none;max-height:70vh;overflow-y:auto;z-index:45}
 }
+/* Tables that stack into one block per row on phones */
+@media (max-width:900px){
+  .stack-sm thead{display:none}
+  .stack-sm table,.stack-sm tbody,.stack-sm tr,.stack-sm td{display:block;width:100% !important}
+  .stack-sm tr{border-bottom:1px solid #EEF1F8;padding:8px 0}
+  .stack-sm td{border:none;padding:3px 10px}
+}

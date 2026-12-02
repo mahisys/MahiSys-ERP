@@ -89,7 +89,9 @@ describe('production bootstrap and user management', () => {
     const s3 = await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' });
     expect((await st.post('/auth/totp/verify').send({ challenge: s3.body.challenge, code: en.body.recovery_codes[0] })).status).toBe(401);
     const H2 = { Authorization: `Bearer ${ok.body.token}` };
-    expect((await st.post('/auth/totp/disable').set(H2).send({ code: totp(setup.body.secret) })).status).toBe(201);
+    // lost phone: an unused recovery code turns two-factor off; a used one does not
+    expect((await st.post('/auth/totp/disable').set(H2).send({ code: en.body.recovery_codes[0] })).status).toBe(422);
+    expect((await st.post('/auth/totp/disable').set(H2).send({ code: en.body.recovery_codes[1] })).status).toBe(201);
     expect((await st.post('/auth/login').send({ login: 'it@acme.example', password: 'another-long-password-2' })).body.token).toBeTruthy();
     const all = await st.get('/admin/users/all').set(H2);
     expect(all.body.find((u: any) => u.email === 'it@acme.example').roles[0].role_code).toBe('system_admin');

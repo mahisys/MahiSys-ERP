@@ -125,23 +125,6 @@ export default function UsersPage() {
     },
     { key: 'a', header: 'Status', render: (u) => (u.active ? <Pill tone="g">Active</Pill> : <Pill tone="n">Deactivated</Pill>) },
     { key: 'l', header: 'Last sign-in', render: (u) => (u.last_login_at ? <span style={{ whiteSpace: 'nowrap' }}>{`${formatDate(u.last_login_at)} ${formatTime(u.last_login_at)}`}</span> : <span className="m">Never</span>) },
-    {
-      key: 'x',
-      header: '',
-      render: (u) =>
-        canEdit ? (
-          <Button
-            small
-            onClick={(e) => {
-              e.stopPropagation();
-              setSelId(u.id);
-              setEditRoles(u.roles.map((r) => ({ ...r })));
-            }}
-          >
-            Edit roles
-          </Button>
-        ) : null,
-    },
   ];
 
   return (
@@ -179,7 +162,7 @@ export default function UsersPage() {
           {users.error ? (
             <EmptyState title="Could not load users">{(users.error as Error).message}</EmptyState>
           ) : (
-            <Table columns={cols} rows={rows} rowKey={(u) => u.id} onRowClick={(u) => setSelId(u.id)} selectedKey={sel?.id} empty={<EmptyState title={users.isLoading ? 'Loading…' : 'No users match'} />} />
+            <div className="stack-sm"><Table columns={cols} rows={rows} rowKey={(u) => u.id} onRowClick={(u) => setSelId(u.id)} selectedKey={sel?.id} empty={<EmptyState title={users.isLoading ? 'Loading…' : 'No users match'} />} /></div>
           )}
         </div>
         <Card flex={1} style={{ minWidth: 280 }}>
