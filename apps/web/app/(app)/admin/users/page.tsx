@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { can, useAction, useApi, useMe } from '@/lib/hooks';
 import { newUserProblem, type NewUserForm, type RoleRef } from '@/lib/users';
 import { useQueryClient } from '@tanstack/react-query';
+import { PortalLogins } from './PortalLogins';
 
 interface AdminUser { realm?: string; id: string; name: string; email: string | null; mobile: string | null; locale: string; active: boolean; last_login_at: string | null; totp_enabled: boolean; roles: RoleRef[] }
 interface Role { code: string; name: string; head_role?: string | null }
@@ -202,6 +203,7 @@ export default function UsersPage() {
           )}
         </Card>
       </Row>
+      <PortalLogins />
 
       <Modal
         open={creating}

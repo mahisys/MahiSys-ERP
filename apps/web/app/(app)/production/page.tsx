@@ -8,8 +8,9 @@ import { ListCard } from '@/components/ListCard';
 import { api } from '@/lib/api';
 import { istToday, useAction, useApi, useLookup, usePlantId, can, useMe } from '@/lib/hooks';
 import type { JobCard, Machine, WorkOrder } from '@/lib/types';
+import { DowntimeCard, HandoverCard, NewWorkOrder } from './forms';
 
-type Tab = 'live' | 'work-orders' | 'job-cards';
+type Tab = 'live' | 'work-orders' | 'job-cards' | 'downtime' | 'handover';
 interface Oee { availability: number; performance: number; quality: number; oee: number; runMinutes: number }
 
 const n = (v: unknown) => Number(v ?? 0) || 0;
@@ -36,6 +37,9 @@ export default function ProductionPage() {
   const cards = useApi<JobCard[]>('/production/job-cards');
   const items = useLookup('item');
   const [sel, setSel] = useState<string | null>(null);
+  const [newWo, setNewWo] = useState(false);
+  const closeWo = useAction<string>((id) => `/production/work-orders/${id}/close`, { body: () => ({}), invalidate: ['/production', '/costing', '/finance'], success: 'Work order closed. Cost variance is posted to accounts.' });
+  const jcAction = useAction<{ id: string; kind: 'start' | 'pause'; machine_id?: string | null }>((b) => `/production/job-cards/${b.id}/${b.kind}`, { body: (b) => (b.kind === 'start' && b.machine_id ? { machine_id: b.machine_id } : {}), invalidate: ['/production', '/planning'], success: 'Job card updated.' });
   const release = useAction<string>((id) => `/production/work-orders/${id}/release`, { body: () => ({}), invalidate: ['/production', '/planning'], success: 'Released. Job cards with QR and the issue list went to stores.' });
   const today = istToday();
   const machines = live.data ?? [];
@@ -64,7 +68,19 @@ export default function ProductionPage() {
     { key: 'i', header: 'Item', sort: 'item_id', render: (r) => r.item_name ?? '—' },
     { key: 'q', header: 'Good / planned', num: true, render: (r) => `${formatQty(r.good_qty)} / ${formatQty(r.qty, r.uom)}` },
     { key: 'ps', header: 'Planned start', sort: 'planned_start', render: (r) => formatDate(r.planned_start) },
-    { key: 's', header: 'Status', sort: 'status', render: (r) => (r.status === 'draft' && can(me.data, 'work_order', 'approve') ? <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><StatusPill status={r.status} /><Button small variant="primary" onClick={(e) => { e.stopPropagation(); release.mutate(r.id); }}>Release</Button></span> : <StatusPill status={r.status} />) },
+    {
+      key: 's',
+      header: 'Status',
+      sort: 'status',
+      render: (r) =>
+        r.status === 'draft' && can(me.data, 'work_order', 'approve') ? (
+          <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><StatusPill status={r.status} /><Button small variant="primary" disabled={release.isPending} onClick={(e) => { e.stopPropagation(); release.mutate(r.id); }}>Release</Button></span>
+        ) : r.status === 'completed' && can(me.data, 'work_order', 'approve') ? (
+          <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><StatusPill status={r.status} /><Button small variant="primary" disabled={closeWo.isPending} onClick={(e) => { e.stopPropagation(); if (window.confirm(`Close ${r.doc_no}? Its cost is final after closing.`)) closeWo.mutate(r.id); }}>Close</Button></span>
+        ) : (
+          <StatusPill status={r.status} />
+        ),
+    },
   ];
 
   const job = selected?.job;
@@ -75,8 +91,8 @@ export default function ProductionPage() {
         sub={`${machines.length} machines · updated ${formatTime(now)} · ${(cards.data ?? []).filter((c) => c.status === 'running').length} jobs running`}
         actions={
           <>
-            <Button onClick={() => setTab('job-cards')}>Job cards</Button>
-            <Link className="btn" href="/maintenance">Downtime log</Link>
+            {can(me.data, 'work_order', 'create') && <Button onClick={() => setNewWo(true)}>+ Work order</Button>}
+            <Button onClick={() => setTab('downtime')}>Downtime log</Button>
             <Link className="btn pri" href="/operator">Operator screen</Link>
           </>
         }
@@ -87,7 +103,17 @@ export default function ProductionPage() {
         <KpiCard label="Rejection" value={`${k.rejPct}%`} tone="a" note={`${formatQty(k.rej)} pieces rejected`} />
         <KpiCard label="Machines down" value={down.length} tone={down.length ? 'r' : 'g'} note={down.length ? down.map((m) => m.code).join(', ') : 'All machines available'} />
       </Row>
-      <Tabs<Tab> tabs={[{ key: 'live', label: 'Live board' }, { key: 'work-orders', label: 'Work orders' }, { key: 'job-cards', label: 'Job cards' }]} value={tab} onChange={setTab} />
+      <Tabs<Tab> tabs={[{ key: 'live', label: 'Live board' }, { key: 'work-orders', label: 'Work orders' }, { key: 'job-cards', label: 'Job cards' }, { key: 'downtime', label: 'Downtime' }, { key: 'handover', label: 'Shift handover' }]} value={tab} onChange={setTab} />
+      {tab === 'downtime' && (
+        <Row style={{ flex: 1 }}>
+          <DowntimeCard plantId={plantId} machines={machines} cards={cards.data ?? []} />
+        </Row>
+      )}
+      {tab === 'handover' && (
+        <Row style={{ flex: 1 }}>
+          <HandoverCard plantId={plantId} />
+        </Row>
+      )}
       {tab === 'live' && (
         <Row style={{ flex: 1 }}>
           <div className="f3" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: 12, alignContent: 'start', minWidth: 0 }}>
@@ -162,11 +188,22 @@ export default function ProductionPage() {
               { key: 'q', header: 'Good / planned', num: true, render: (c) => `${formatQty(c.good_qty)} / ${formatQty(c.planned_qty)}` },
               { key: 'p', header: 'Planned start', render: (c) => formatDate(c.planned_start) },
               { key: 's', header: 'Status', render: (c) => <StatusPill status={c.status} /> },
-              { key: 'a', header: '', render: (c) => <Link className="link" href={`/operator?token=${encodeURIComponent(c.qr_token)}`}>Open</Link> },
+              {
+                key: 'a',
+                header: '',
+                render: (c) => (
+                  <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    {can(me.data, 'job_card', 'edit') && !c.is_outside && (c.status === 'ready' || c.status === 'paused') && <Button small variant="primary" disabled={jcAction.isPending} onClick={() => jcAction.mutate({ id: c.id, kind: 'start', machine_id: c.machine_id })}>{c.status === 'paused' ? 'Resume' : 'Start'}</Button>}
+                    {can(me.data, 'job_card', 'edit') && c.status === 'running' && <Button small disabled={jcAction.isPending} onClick={() => jcAction.mutate({ id: c.id, kind: 'pause' })}>Pause</Button>}
+                    <Link className="link" href={`/operator?token=${encodeURIComponent(c.qr_token)}`}>Record output</Link>
+                  </span>
+                ),
+              },
             ]}
           />
         </Card>
       )}
+      <NewWorkOrder open={newWo} onClose={() => setNewWo(false)} plantId={plantId} />
     </>
   );
 }

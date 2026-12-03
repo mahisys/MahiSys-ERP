@@ -600,8 +600,18 @@ export class ProductionController {
     return this.prisma.tx((tx) => this.production.downtime(tx, actor().companyId, { ...b, start_at: new Date(b.start_at), end_at: b.end_at ? new Date(b.end_at) : undefined }));
   }
 
+  /** Downtime still running (no end time), newest first: the list a supervisor ends from. */
+  @Get('downtime') @Permission('job_card', 'view')
+  async openDowntime(@Query('plant_id') plantId?: string) {
+    const a = actor();
+    const rows = await this.prisma.downtime_entry.findMany({ where: { company_id: a.companyId, end_at: null, ...(plantId ? { machine_id: { in: (await this.prisma.machine.findMany({ where: { company_id: a.companyId, plant_id: plantId }, select: { id: true } })).map((m) => m.id) } } : {}) }, orderBy: { start_at: 'desc' }, take: 100 });
+    const tickets = await this.prisma.breakdown_ticket.findMany({ where: { downtime_entry_id: { in: rows.map((r) => r.id) } }, select: { downtime_entry_id: true, doc_no: true } });
+    return rows.map((r) => ({ ...r, breakdown_doc_no: tickets.find((t) => t.downtime_entry_id === r.id)?.doc_no ?? null }));
+  }
+
   @Post('downtime/:id/end') @Permission('job_card', 'edit')
-  endDowntime(@Param('id') id: string) {
+  async endDowntime(@Param('id') id: string) {
+    await this.prisma.downtime_entry.findFirstOrThrow({ where: { id, company_id: actor().companyId } });
     return this.prisma.tx((tx) => this.production.endDowntime(tx, id, this.clock.now()));
   }
 

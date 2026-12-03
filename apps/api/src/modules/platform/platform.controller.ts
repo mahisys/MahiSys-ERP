@@ -228,7 +228,7 @@ export class AdminController {
   @Get('users/all') @Permission('user', 'view')
   async allUsers() {
     const rows = await this.prisma.user.findMany({ where: { company_id: actor().companyId }, include: { role_assignments: true }, orderBy: { name: 'asc' } });
-    return rows.map((u) => ({ id: u.id, name: u.name, email: u.email, mobile: u.mobile, locale: u.locale, realm: u.realm, active: u.active, last_login_at: u.last_login_at, totp_enabled: u.totp_enabled, roles: u.role_assignments.map((r) => ({ role_code: r.role_code, plant_id: r.plant_id })) }));
+    return rows.map((u) => ({ id: u.id, name: u.name, email: u.email, mobile: u.mobile, locale: u.locale, realm: u.realm, party_id: u.party_id, active: u.active, last_login_at: u.last_login_at, totp_enabled: u.totp_enabled, roles: u.role_assignments.map((r) => ({ role_code: r.role_code, plant_id: r.plant_id })) }));
   }
 
   @Get('roles')
@@ -249,6 +249,32 @@ export class AdminController {
       const u = await tx.user.create({ data: { company_id: a.companyId, name: b.name, email: b.email?.toLowerCase(), mobile: b.mobile, locale: b.locale, password_hash: b.password ? await AuthService.hash(b.password) : null, role_assignments: { create: b.roles.map((r) => ({ company_id: a.companyId, role_code: r.role_code, plant_id: r.plant_id })) } }, include: { role_assignments: true } });
       await this.audit.record(tx, 'user', u.id, 'create', undefined, { name: u.name, email: u.email, mobile: u.mobile, roles: b.roles });
       return { id: u.id, name: u.name, email: u.email, mobile: u.mobile, roles: u.role_assignments.map((r) => ({ role_code: r.role_code, plant_id: r.plant_id })) };
+    });
+  }
+
+  /**
+   * Create a customer or vendor portal login (system admin). The login only sees its own party's
+   * records (PortalController checks realm and party_id); it is never a staff user.
+   */
+  @Post('portal-users') @Permission('user', 'create')
+  async createPortalUser(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ realm: z.enum(['customer', 'vendor']), party_id: uuid, name: z.string().trim().min(2), email: z.string().email().optional(), mobile: z.string().regex(/^\d{10}$/).optional(), password: z.string().min(12).optional(), locale: z.enum(['en', 'mr', 'hi']).default('en') }), body);
+    if (!b.email && !b.mobile) fail('login_required', 'Give an email or a mobile number to sign in with', 'email');
+    if (!b.password && !b.mobile) fail('password_required', 'Without a mobile number for OTP, set a password', 'password');
+    const party = b.realm === 'customer'
+      ? await this.prisma.customer.findFirst({ where: { id: b.party_id, company_id: a.companyId }, select: { id: true, name: true } })
+      : await this.prisma.vendor.findFirst({ where: { id: b.party_id, company_id: a.companyId }, select: { id: true, name: true } });
+    if (!party) fail('unknown_party', b.realm === 'customer' ? 'Choose one of your customers' : 'Choose one of your vendors', 'party_id');
+    const email = b.email?.toLowerCase();
+    const taken = await this.prisma.user.findFirst({ where: { OR: [...(email ? [{ email }] : []), ...(b.mobile ? [{ mobile: b.mobile }] : [])] }, select: { email: true } });
+    if (taken) fail('login_taken', email && taken.email === email ? 'This email already has a login' : 'This mobile number already has a login', email && taken.email === email ? 'email' : 'mobile');
+    // The portal role carries no staff permissions; it only labels the login in the user list.
+    const role = await this.prisma.role.findFirst({ where: { company_id: a.companyId, code: b.realm } });
+    return this.prisma.tx(async (tx) => {
+      const u = await tx.user.create({ data: { company_id: a.companyId, name: b.name, email, mobile: b.mobile, locale: b.locale, realm: b.realm, party_id: party!.id, password_hash: b.password ? await AuthService.hash(b.password) : null, ...(role ? { role_assignments: { create: [{ company_id: a.companyId, role_code: role.code, plant_id: null }] } } : {}) } });
+      await this.audit.record(tx, 'user', u.id, 'create', undefined, { name: u.name, email: u.email, mobile: u.mobile, realm: u.realm, party_id: u.party_id });
+      return { id: u.id, name: u.name, email: u.email, mobile: u.mobile, realm: u.realm, party_id: u.party_id, party_name: party!.name };
     });
   }
 

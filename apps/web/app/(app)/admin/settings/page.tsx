@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Button, Card, CardTitle, EmptyState, FieldBox, KpiCard, Modal, PageHeader, Pill, Row, Table, Tabs, formatDate } from '@mahisys/ui';
 import { Field } from '@/components/Field';
 import { addDaysStr, can, istToday, useAction, useApi, useMe } from '@/lib/hooks';
+import { HrmsSync, PrintPreview } from './tools';
 import { editorText, formatSettingValue, groupSettings, parseSettingInput, settingLabel, valueKind, type SettingKey, type SettingRow } from '@/lib/settings';
 
 const preStyle = { margin: 0, fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.45, whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const };
@@ -25,6 +26,7 @@ export default function SettingsPage() {
   const [tab, setTab] = useState<string>('all');
   const [selKey, setSelKey] = useState<string | null>(null);
   const [onlyVerify, setOnlyVerify] = useState(false);
+  const [tool, setTool] = useState<'hrms' | 'print' | null>(null);
   const [edit, setEdit] = useState<{ key: string; text: string; effective_from: string; note: string; bool?: boolean } | null>(null);
 
   const needVerify = keys.filter((k) => k.current.needs_verification);
@@ -53,9 +55,13 @@ export default function SettingsPage() {
         title="Company settings"
         sub="Tax rates, thresholds and tolerances. Every change is saved as a new version with an effective-from date."
         actions={
-          <Button onClick={() => setOnlyVerify((v) => !v)} aria-pressed={onlyVerify}>
-            {onlyVerify ? 'Show all settings' : 'Show only those needing CA check'}
-          </Button>
+          <>
+            <Button onClick={() => setOnlyVerify((v) => !v)} aria-pressed={onlyVerify}>
+              {onlyVerify ? 'Show all settings' : 'Show only those needing CA check'}
+            </Button>
+            {can(me.data, 'print_template', 'view') && <Button onClick={() => setTool('print')}>Print preview</Button>}
+            {canEdit && <Button onClick={() => setTool('hrms')}>Sync from HRMS</Button>}
+          </>
         }
       />
       <Row>
@@ -137,6 +143,9 @@ export default function SettingsPage() {
           )}
         </Card>
       </Row>
+
+      <HrmsSync open={tool === 'hrms'} onClose={() => setTool(null)} />
+      <PrintPreview open={tool === 'print'} onClose={() => setTool(null)} />
 
       <Modal
         open={!!edit && !!editing}

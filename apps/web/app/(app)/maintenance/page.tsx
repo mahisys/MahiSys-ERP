@@ -4,7 +4,8 @@ import { Button, Card, CardTitle, EmptyState, FieldBox, KpiCard, ListItem, Modal
 import { ListCard } from '@/components/ListCard';
 import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
-import { addDaysStr, istToday, useAction, useApi, useLookup } from '@/lib/hooks';
+import { addDaysStr, can, istToday, useAction, useApi, useLookup, useMe } from '@/lib/hooks';
+import { CloseBreakdown } from './forms';
 
 interface Breakdown { id: string; doc_no: string; machine_id: string; machine_code?: string | null; reported_at: string; attended_at: string | null; closed_at: string | null; symptom: string; cause: string | null; status: string; downtime_entry_id: string | null }
 interface Pm { id: string; machine_id: string; name: string; basis: string; interval_days: number | null; next_due: string | null; duration_minutes: number; checklist: string[]; last_done_at: string | null }
@@ -23,7 +24,8 @@ export default function MaintenancePage() {
   const [pick, setPick] = useState<WorkRow['pick'] | null>(null);
   const [report, setReport] = useState(false);
   const [bd, setBd] = useState({ machine_id: '', symptom: '' });
-  const [closeCause, setCloseCause] = useState('');
+  const [closing, setClosing] = useState<Breakdown | null>(null);
+  const me = useMe();
   const today = istToday();
   const machines = useLookup('machine');
   const breakdowns = useApi<Paged<Breakdown>>('/maintenance/breakdowns', { pageSize: 200, sort: '-reported_at' });
@@ -31,7 +33,6 @@ export default function MaintenancePage() {
   const tools = useApi<Tool[]>('/maintenance/tools');
   const reportBd = useAction<void>(() => '/maintenance/breakdowns', { body: () => bd, invalidate: ['/maintenance', '/dashboard', '/production'], success: 'Breakdown reported. Maintenance is alerted and the downtime clock has started.' });
   const attend = useAction<string>((id) => `/maintenance/breakdowns/${id}/attend`, { body: () => ({}), invalidate: ['/maintenance', '/home', '/dashboard'], success: 'Marked as attending.' });
-  const close = useAction<string>((id) => `/maintenance/breakdowns/${id}/close`, { body: () => ({ cause: closeCause }), invalidate: ['/maintenance', '/home', '/dashboard', '/production'], success: 'Breakdown closed. Machine is back on the plan.' });
   const completePm = useAction<string>((id) => `/maintenance/pm/${id}/complete`, { body: () => ({}), invalidate: ['/maintenance'], success: 'PM done. Next due date set.' });
 
   const all = breakdowns.data?.data ?? [];
@@ -74,7 +75,7 @@ export default function MaintenancePage() {
           <>
             <Button onClick={() => setTab('work')}>PM calendar</Button>
             <Button onClick={() => setTab('tools')}>Tools</Button>
-            <Button variant="primary" onClick={() => setReport(true)}>+ Breakdown ticket</Button>
+            {can(me.data, 'breakdown_ticket', 'create') && <Button variant="primary" onClick={() => { setBd({ machine_id: '', symptom: '' }); setReport(true); }}>+ Breakdown ticket</Button>}
           </>
         }
       />
@@ -119,11 +120,10 @@ export default function MaintenancePage() {
               <CardTitle>{`${machines.code(selBd.machine_id)} · breakdown ${selBd.doc_no}`}</CardTitle>
               <FieldBox label="Reported">{`${formatTime(selBd.reported_at)} · “${selBd.symptom}”`}</FieldBox>
               <FieldBox label="Down for" valueClass={selBd.status !== 'closed' ? 'r' : undefined}>{hm((selBd.closed_at ? new Date(selBd.closed_at) : new Date()).getTime() - new Date(selBd.reported_at).getTime())}{selBd.cause ? ` · cause: ${selBd.cause}` : ''}</FieldBox>
-              {selBd.status !== 'closed' && (
+              {selBd.status !== 'closed' && can(me.data, 'breakdown_ticket', 'edit') && (
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-                  {!selBd.attended_at && <Button onClick={() => attend.mutate(selBd.id)}>Attending</Button>}
-                  <input className="inp" style={{ flex: 1, minWidth: 160 }} placeholder="Cause found" value={closeCause} onChange={(e) => setCloseCause(e.target.value)} aria-label="Cause found" />
-                  <Button variant="primary" disabled={closeCause.length < 3} onClick={() => close.mutate(selBd.id)}>Close ticket</Button>
+                  {!selBd.attended_at && <Button disabled={attend.isPending} onClick={() => attend.mutate(selBd.id)}>Attending</Button>}
+                  <Button variant="primary" onClick={() => setClosing(selBd)}>Close ticket…</Button>
                 </div>
               )}
             </>
@@ -132,7 +132,7 @@ export default function MaintenancePage() {
               <CardTitle>{`${machines.code(selPm.machine_id)} · ${selPm.name}`}</CardTitle>
               <FieldBox label="Next due">{`${formatDate(selPm.next_due)} · ${selPm.duration_minutes} min`}</FieldBox>
               <FieldBox label="Checklist">{selPm.checklist.join(' · ')}</FieldBox>
-              <Button variant="primary" onClick={() => completePm.mutate(selPm.id)}>Mark PM done</Button>
+              {can(me.data, 'pm_schedule', 'edit') && <Button variant="primary" disabled={completePm.isPending} onClick={() => completePm.mutate(selPm.id)}>Mark PM done</Button>}
             </>
           ) : (
             <CardTitle>Details</CardTitle>
@@ -162,6 +162,7 @@ export default function MaintenancePage() {
         <Field label="Machine" id="bd-m"><Select id="bd-m" value={bd.machine_id} onChange={(v) => setBd({ ...bd, machine_id: v })} options={machines.rows.map((m) => ({ value: m.id, label: `${m.code} · ${m.name}` }))} /></Field>
         <Field label="What is wrong" id="bd-s"><input id="bd-s" className="inp" value={bd.symptom} onChange={(e) => setBd({ ...bd, symptom: e.target.value })} placeholder="For example: spindle alarm 2031, not starting" /></Field>
       </Modal>
+      <CloseBreakdown key={closing?.id ?? 'none'} ticket={closing} onClose={() => setClosing(null)} />
     </>
   );
 }

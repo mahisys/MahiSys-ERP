@@ -7,6 +7,7 @@ import { post, type Paged } from '@/lib/api';
 import { addDaysStr, istToday, useAction, useApi, useLookup, usePlantId } from '@/lib/hooks';
 import type { JobCard, Machine, SalesOrder } from '@/lib/types';
 import { useQueryClient } from '@tanstack/react-query';
+import { PlaceJob } from './forms';
 
 interface Slot { id: string; machine_id: string; kind: string; job_card_id: string | null; start_at: string; end_at: string; job_card?: JobCard & { work_order: { doc_no: string; sales_order_id: string | null } } }
 interface Board { machines: Machine[]; slots: Slot[] }
@@ -54,6 +55,7 @@ export default function PlanningPage() {
   const wcs = useLookup('work_centre');
   const items = useLookup('item');
   const [drag, setDrag] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
   const runMrp = useAction<void>(() => '/planning/mrp', { body: () => ({ plant_id: plantId }), invalidate: ['/planning', '/purchase', '/production'], success: (r: unknown) => `MRP run finished: ${(r as MrpRun)?.result?.planned_orders ?? 0} planned orders.` });
 
   const latest = runs.data?.[0];
@@ -101,6 +103,7 @@ export default function PlanningPage() {
             <Button disabled={!plantId || runMrp.isPending} onClick={() => runMrp.mutate()}>
               {runMrp.isPending ? 'Running MRP…' : 'Run MRP'}
             </Button>
+            <Button disabled={!board.data?.machines.length} onClick={() => setPlacing(true)}>Place a job</Button>
             <Button onClick={() => document.getElementById('shortages')?.scrollIntoView({ behavior: 'smooth' })}>Shortage list</Button>
             <Link className="btn pri" href="/production?tab=work-orders">
               Release work orders
@@ -116,7 +119,7 @@ export default function PlanningPage() {
       </Row>
       <Row style={{ flex: 1 }}>
         <Card flex={3}>
-          <CardTitle action="Drag to reschedule">Schedule board</CardTitle>
+          <CardTitle action="Drag to reschedule, or use Place a job">Schedule board</CardTitle>
           <div className="boardscroll">
             <div>
               <div className="brd hdr" style={{ gridTemplateColumns: GRID }}>
@@ -205,6 +208,7 @@ export default function PlanningPage() {
           ))}
         </Card>
       </Row>
+      <PlaceJob open={placing} onClose={() => setPlacing(false)} cards={cards.data ?? []} machines={board.data?.machines ?? []} />
     </>
   );
 }

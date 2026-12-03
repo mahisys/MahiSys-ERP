@@ -6,13 +6,14 @@ import { Field } from '@/components/Field';
 import type { Paged } from '@/lib/api';
 import { istToday, useAction, useApi, useLookup, can, useMe } from '@/lib/hooks';
 import type { DocRow, WorkOrder } from '@/lib/types';
+import { ComplaintModal, ContainModal, InstrumentsCard } from './forms';
 
 interface Capa extends DocRow { ncr_id: string | null; complaint_id: string | null; root_cause: string; action: string; due_date: string | null; effectiveness_due?: string | null }
 interface Complaint extends DocRow { customer_id: string; description: string; item_id: string | null }
 
-function CapaModal({ ncr, onClose }: { ncr: { id: string; doc_no: string; defect: string } | null; onClose: () => void }) {
+function CapaModal({ ncr, onClose }: { ncr: { id: string; doc_no: string; defect: string; kind?: 'ncr' | 'complaint' } | null; onClose: () => void }) {
   const [f, setF] = useState({ root_cause: '', action: '', due_date: '' });
-  const save = useAction<void>(() => '/quality/capas', { body: () => ({ ncr_id: ncr!.id, ...f }), invalidate: ['/quality'], success: 'CAPA opened. The owner has a task with the due date.' });
+  const save = useAction<void>(() => '/quality/capas', { body: () => ({ ...(ncr!.kind === 'complaint' ? { complaint_id: ncr!.id } : { ncr_id: ncr!.id }), ...f }), invalidate: ['/quality'], success: 'CAPA opened. The owner has a task with the due date.' });
   if (!ncr) return null;
   return (
     <Modal open title={`Open CAPA · ${ncr.doc_no}`} onClose={onClose} actions={<Button variant="primary" disabled={f.root_cause.length < 3 || f.action.length < 3 || !f.due_date || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: onClose })}>Open CAPA</Button>}>
@@ -61,8 +62,11 @@ function InspectModal({ row, onClose }: { row: QueueRow | null; onClose: () => v
 
 export default function QualityPage() {
   const me = useMe();
-  const [tab, setTab] = useState<'queue' | 'ncrs' | 'capa'>('queue');
-  const [capaFor, setCapaFor] = useState<Ncr | null>(null);
+  const [tab, setTab] = useState<'queue' | 'ncrs' | 'capa' | 'instruments'>('queue');
+  const [capaFor, setCapaFor] = useState<{ id: string; doc_no: string; defect: string; kind?: 'ncr' | 'complaint' } | null>(null);
+  const [newComplaint, setNewComplaint] = useState(false);
+  const [containFor, setContainFor] = useState<Complaint | null>(null);
+  const canCapa = can(me.data, 'ncr', 'approve');
   const [sel, setSel] = useState<string | null>(null);
   const [inspect, setInspect] = useState<QueueRow | null>(null);
   const items = useLookup('item');
@@ -101,14 +105,14 @@ export default function QualityPage() {
 
   return (
     <>
-      <PageHeader title="Quality" sub="Inspection queue by priority · NCRs with disposition · lots stay blocked until released" />
+      <PageHeader title="Quality" sub="Inspection queue by priority · NCRs with disposition · lots stay blocked until released" actions={can(me.data, 'complaint', 'create') ? <Button variant="primary" onClick={() => setNewComplaint(true)}>+ Customer complaint</Button> : undefined} />
       <Row>
         <KpiCard label="Waiting for inspection" value={rows.length} tone="a" note={`${rows.filter((r) => r.stage === 'Incoming').length} incoming · ${rows.filter((r) => r.stage === 'Final').length} final`} />
         <KpiCard label="Open NCRs" value={k.open.length} tone={k.open.length ? 'r' : 'g'} note={k.open.length ? 'Disposition due from quality head' : 'None open'} />
         <KpiCard label="Cost if scrapped" value={formatMoney(k.cost, { compact: true })} tone="r" note="Open NCRs" />
         <KpiCard label="First-pass yield" value={k.fpy === null ? '—' : `${k.fpy}%`} tone="g" note="Across work orders" />
       </Row>
-      <Tabs tabs={[{ key: 'queue', label: 'Inspection queue' }, { key: 'ncrs', label: 'NCRs' }, { key: 'capa', label: 'Complaints and CAPA' }]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ key: 'queue', label: 'Inspection queue' }, { key: 'ncrs', label: 'NCRs' }, { key: 'capa', label: 'Complaints and CAPA' }, { key: 'instruments', label: 'Instruments' }]} value={tab} onChange={setTab} />
       <Row style={{ flex: 1 }}>
         {tab === 'queue' ? (
           <Card flex={3}>
@@ -142,7 +146,7 @@ export default function QualityPage() {
                 { key: 'a', header: 'Action', render: (r) => r.action },
                 { key: 'd', header: 'Due', sort: 'due_date', render: (r) => formatDayMonth(r.due_date) },
                 { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} /> },
-                { key: 'x', header: '', render: (r) => (r.status === 'open' ? <Button small onClick={() => capaDone.mutate(r.id)}>Action done</Button> : r.status === 'verification' ? <span style={{ display: 'flex', gap: 6 }}><Button small variant="primary" onClick={() => capaVerify.mutate({ id: r.id, effective: true })}>Effective</Button><Button small onClick={() => capaVerify.mutate({ id: r.id, effective: false })}>Not effective</Button></span> : null) },
+                { key: 'x', header: '', render: (r) => (!canCapa ? null : r.status === 'open' ? <Button small onClick={() => capaDone.mutate(r.id)}>Action done</Button> : r.status === 'verification' ? <span style={{ display: 'flex', gap: 6 }}><Button small variant="primary" onClick={() => capaVerify.mutate({ id: r.id, effective: true })}>Effective</Button><Button small onClick={() => capaVerify.mutate({ id: r.id, effective: false })}>Not effective</Button></span> : null) },
               ]}
             />
             <ListCard<Complaint>
@@ -157,13 +161,25 @@ export default function QualityPage() {
                 { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
                 { key: 'x', header: 'Description', render: (r) => r.description },
                 { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} /> },
+                {
+                  key: 'a',
+                  header: '',
+                  render: (r) => (
+                    <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {r.status === 'open' && can(me.data, 'complaint', 'approve') && <Button small variant="primary" onClick={() => setContainFor(r)}>Contain</Button>}
+                      {['open', 'contained'].includes(r.status) && canCapa && <Button small onClick={() => setCapaFor({ id: r.id, doc_no: r.doc_no, defect: r.description, kind: 'complaint' })}>Open CAPA</Button>}
+                    </span>
+                  ),
+                },
               ]}
             />
           </div>
+        ) : tab === 'instruments' ? (
+          <InstrumentsCard />
         ) : (
           <ListCard<Ncr> title="Non-conformance reports" path="/quality/ncrs" exportName="ncrs" defaultSort="-doc_date" columns={ncrCols} searchPlaceholder="Search NCR or defect" onRowClick={(r) => setSel(r.id)} selectedKey={sel} onLoaded={onLoaded} />
         )}
-        <DarkPanel tag={ncr ? `${ncr.doc_no} ${ncr.disposition ? 'CLOSED' : 'OPENED'}` : 'NCR'} title={ncr ? ncr.defect : 'No NCR selected'} flex={2}>
+        {tab !== 'instruments' && <DarkPanel tag={ncr ? `${ncr.doc_no} ${ncr.disposition ? 'CLOSED' : 'OPENED'}` : 'NCR'} title={ncr ? ncr.defect : 'No NCR selected'} flex={2}>
           {ncr ? (
             <>
               <AttentionItem>{`${ncr.item_name ?? items.name(ncr.item_id)} · ${formatQty(ncr.qty)} on hold. Estimated cost if scrapped: ${formatMoney(ncr.cost_paise)}.`}</AttentionItem>
@@ -192,10 +208,12 @@ export default function QualityPage() {
             <AttentionItem>{tab === 'queue' ? 'Open the NCRs tab to review and dispose of rejected lots.' : 'Pick an NCR from the list.'}</AttentionItem>
           )}
           {tab === 'queue' && k.open.length > 0 && !ncr && <Button onClick={() => setTab('ncrs')}>Review NCRs</Button>}
-        </DarkPanel>
+        </DarkPanel>}
       </Row>
       <InspectModal row={inspect} onClose={() => setInspect(null)} />
-      <CapaModal ncr={capaFor} onClose={() => setCapaFor(null)} />
+      <CapaModal key={capaFor?.id ?? 'none'} ncr={capaFor} onClose={() => setCapaFor(null)} />
+      <ComplaintModal open={newComplaint} onClose={() => setNewComplaint(false)} />
+      <ContainModal complaint={containFor} onClose={() => setContainFor(null)} />
     </>
   );
 }

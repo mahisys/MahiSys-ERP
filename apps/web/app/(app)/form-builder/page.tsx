@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button, Card, CardTitle, EmptyState, FieldBox, PageHeader, Pill } from '@mahisys/ui';
 import { Field, Select } from '@/components/Field';
 import { useAction, useApi } from '@/lib/hooks';
+import { LayoutEditor } from './LayoutEditor';
 
 interface FieldDef { id: string; entity_type: string; key: string; label: string; type: string; required: boolean; searchable: boolean; options: unknown; sort_order: number }
 
@@ -23,9 +24,11 @@ export default function FormBuilderPage() {
   const [entity, setEntity] = useState('item');
   const [sel, setSel] = useState<string | null>(null);
   const [nf, setNf] = useState({ type: 'text', label: '', key: '', required: false, searchable: false });
+  const [extra, setExtra] = useState('');
+  const choices = extra.split(',').map((x) => x.trim()).filter(Boolean);
   const fields = useApi<FieldDef[]>(`/admin/fields/${entity}`);
   const add = useAction<void>(() => '/admin/fields', {
-    body: () => ({ entity_type: entity, ...nf, key: nf.key || nf.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') }),
+    body: () => ({ entity_type: entity, ...nf, key: nf.key || nf.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''), ...(nf.type === 'dropdown' ? { options: { values: choices } } : nf.type === 'formula' ? { options: { expression: extra.trim() } } : {}) }),
     invalidate: ['/admin/fields'],
     success: 'Field added. It is available in forms, lists, filters, print templates and workflows.',
   });
@@ -70,13 +73,16 @@ export default function FormBuilderPage() {
               <CardTitle>New field</CardTitle>
               <Field label="Type" id="f-t"><Select id="f-t" value={nf.type} onChange={(v) => setNf({ ...nf, type: v })} options={TYPES.map((t) => ({ value: t.t, label: t.s }))} /></Field>
               <Field label="Label" id="f-l"><input id="f-l" className="inp" value={nf.label} onChange={(e) => setNf({ ...nf, label: e.target.value })} placeholder="For example: Customer drawing no." /></Field>
+              {nf.type === 'dropdown' && <Field label="Choices (separate with commas)" id="f-o"><input id="f-o" className="inp" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="For example: Red, Green, Blue" /></Field>}
+              {nf.type === 'formula' && <Field label="Formula (other field keys with + - * /)" id="f-x"><input id="f-x" className="inp" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="For example: length * width" /></Field>}
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}><input type="checkbox" checked={nf.required} onChange={(e) => setNf({ ...nf, required: e.target.checked })} /> Required</label>
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}><input type="checkbox" checked={nf.searchable} onChange={(e) => setNf({ ...nf, searchable: e.target.checked })} /> Searchable</label>
-              <Button variant="primary" disabled={nf.label.length < 2 || add.isPending} onClick={() => add.mutate(undefined, { onSuccess: () => setNf({ ...nf, label: '', key: '' }) })}>Add field</Button>
+              <Button variant="primary" disabled={nf.label.length < 2 || (nf.type === 'dropdown' && choices.length < 2) || (nf.type === 'formula' && !extra.trim()) || add.isPending} onClick={() => add.mutate(undefined, { onSuccess: () => { setNf({ ...nf, label: '', key: '' }); setExtra(''); } })}>Add field</Button>
             </>
           )}
         </Card>
       </div>
+      <LayoutEditor key={entity} entity={entity} fields={(fields.data ?? []).map((f) => ({ key: f.key, label: f.label }))} />
     </>
   );
 }
