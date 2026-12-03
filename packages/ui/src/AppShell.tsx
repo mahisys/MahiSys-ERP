@@ -12,6 +12,7 @@ export const MAIN_NAV: NavItem[] = [
   { label: 'Dashboard', href: '/' },
   { label: 'Sales', href: '/sales' },
   { label: 'Engineering', href: '/engineering' },
+  { label: 'Masters', href: '/masters' },
   { label: 'Planning', href: '/planning' },
   { label: 'Purchase', href: '/purchase' },
   { label: 'Stores', href: '/stores' },
