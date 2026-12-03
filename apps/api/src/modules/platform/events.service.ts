@@ -1,3 +1,4 @@
+import { Clock } from '../../common/clock';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, Tx } from '../../common/prisma.service';
 import { ctx } from '../../common/context';
@@ -39,7 +40,7 @@ export class EventBus {
   private readonly log = new Logger('EventBus');
   private readonly subscribers: Array<{ name: string; pattern: string | RegExp; fn: Subscriber }> = [];
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly clock: Clock) {}
 
   subscribe(name: string, pattern: string | RegExp, fn: Subscriber) {
     this.subscribers.push({ name, pattern, fn });
@@ -55,7 +56,8 @@ export class EventBus {
         entity_type: e.entityType,
         entity_id: e.entityId,
         payload: json(e.payload),
-        ...(e.occurredAt ? { occurred_at: e.occurredAt } : {}),
+        // Real time comes from the database (identical within a transaction); a fixed clock wins in tests.
+        ...(e.occurredAt ? { occurred_at: e.occurredAt } : this.clock.fixedNow() ? { occurred_at: this.clock.fixedNow()! } : {}),
       },
     });
     return row.id;

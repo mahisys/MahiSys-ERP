@@ -1,14 +1,19 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Button, Card, CardTitle, EmptyState, KpiCard, ListItem, Modal, PageHeader, Pill, Row, StatusPill, Table, Tabs, formatDate, formatMoney, formatQty, formatTime, humanize, type Column } from '@mahisys/ui';
 import { t } from '@mahisys/i18n';
 import { ListCard, useDebounced } from '@/components/ListCard';
 import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
-import { istToday, useAction, useApi, useLookup, usePlantId } from '@/lib/hooks';
+import { can, istToday, useAction, useApi, useLookup, useMe, usePlantId } from '@/lib/hooks';
 import type { DocRow, JobCard } from '@/lib/types';
+import { IssueMaterial, NewCycleCount, TransferStock } from './StoresActions';
 
 interface StockRow { item_id: string; item_code: string; item_name: string; uom: string; warehouse_id: string; warehouse_code: string; warehouse_name: string; warehouse_kind: string; qty: number; value_paise: string }
+interface Issue extends DocRow { work_order_id: string | null; work_order_no: string | null; warehouse_id: string }
+interface Transfer extends DocRow { item_id: string; item_code?: string | null; item_name?: string | null; from_warehouse_id: string; to_warehouse_id: string; qty: string }
+interface CycleCount extends DocRow { warehouse_id: string }
 interface Grn extends DocRow { vendor_id: string; warehouse_id: string; vendor_invoice_no: string | null }
 interface Gate extends DocRow { direction: 'in' | 'out'; vehicle_no: string; driver_name: string | null; party_type: string | null; party_id: string | null; against_type: string | null; party_doc_no: string | null; in_at: string; out_at: string | null }
 interface Reorder { item_id: string; code?: string; name?: string; qty?: number; reorder_level?: number }
@@ -32,7 +37,7 @@ function lotStatus(r: LotRow, belowReorder: Set<string>): { label: string; tone:
 
 interface Queue { incoming: { id: string; grn: { doc_no: string } }[]; final: unknown[] }
 
-type Tab = 'lots' | 'stock' | 'grns' | 'gate';
+type Tab = 'lots' | 'stock' | 'grns' | 'gate' | 'issues' | 'transfers' | 'counts';
 
 const KIND_PILL: Record<string, { label: string; tone: 'g' | 'a' | 'r' | 'c' | 'n' | 'b' }> = {
   stores: { label: 'Released', tone: 'g' },
@@ -72,6 +77,11 @@ export default function StoresPage() {
   const [lotPage, setLotPage] = useState(1);
   const [lq, setLq] = useState('');
   const [gate, setGate] = useState(false);
+  const [issue, setIssue] = useState<{ woId?: string } | null>(null);
+  const [transfer, setTransfer] = useState(false);
+  const [count, setCount] = useState(false);
+  const router = useRouter();
+  const me = useMe();
   const [q, setQ] = useState('');
   const stock = useApi<StockRow[]>('/stores/stock');
   const reorder = useApi<Reorder[]>('/stores/reorder');
@@ -108,6 +118,27 @@ export default function StoresPage() {
     { key: 'i', header: 'Vendor invoice', render: (r) => r.vendor_invoice_no ?? '—' },
     { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} /> },
   ];
+  const issueCols: Column<Issue>[] = [
+    { key: 'n', header: 'Issue', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
+    { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
+    { key: 'w', header: 'Work order', render: (r) => r.work_order_no ?? '—' },
+    { key: 'f', header: 'From', render: (r) => warehouses.name(r.warehouse_id) },
+    { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} /> },
+  ];
+  const transferCols: Column<Transfer>[] = [
+    { key: 'n', header: 'Transfer', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
+    { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
+    { key: 'i', header: 'Item', render: (r) => r.item_name ?? items.name(r.item_id) },
+    { key: 'q', header: 'Qty', num: true, render: (r) => formatQty(r.qty, String(items.map.get(r.item_id)?.uom ?? '')) },
+    { key: 'f', header: 'From', render: (r) => warehouses.name(r.from_warehouse_id) },
+    { key: 't', header: 'To', render: (r) => warehouses.name(r.to_warehouse_id) },
+  ];
+  const countCols: Column<CycleCount>[] = [
+    { key: 'n', header: 'Count', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
+    { key: 'd', header: 'Date', sort: 'doc_date', render: (r) => formatDate(r.doc_date) },
+    { key: 'w', header: 'Store', render: (r) => warehouses.name(r.warehouse_id) },
+    { key: 's', header: 'Status', sort: 'status', render: (r) => <StatusPill status={r.status} label={r.status === 'scheduled' ? 'To count' : r.status === 'counted' ? 'Waiting for approval' : 'Approved'} /> },
+  ];
   const gateCols: Column<Gate>[] = [
     { key: 'n', header: 'Entry', sort: 'doc_no', render: (r) => <b>{r.doc_no}</b> },
     { key: 'dir', header: 'In / out', render: (r) => <Pill tone={r.direction === 'in' ? 'b' : 'c'}>{r.direction === 'in' ? 'Inward' : 'Outward'}</Pill> },
@@ -126,6 +157,10 @@ export default function StoresPage() {
         actions={
           <>
             <Button onClick={() => setGate(true)}>Gate entry</Button>
+            {can(me.data, 'grn', 'create') && <Button variant="primary" onClick={() => router.push('/stores/grns/new')}>Receive goods (GRN)</Button>}
+            {can(me.data, 'material_issue', 'create') && <Button onClick={() => setIssue({})}>Issue material</Button>}
+            {can(me.data, 'stock_transfer', 'create') && <Button onClick={() => setTransfer(true)}>Move stock</Button>}
+            {can(me.data, 'cycle_count', 'create') && <Button onClick={() => setCount(true)}>Cycle count</Button>}
             <Button onClick={() => setTab('grns')}>GRN register</Button>
           </>
         }
@@ -136,7 +171,7 @@ export default function StoresPage() {
         <KpiCard label="Issues pending" value={ready.data?.length ?? 0} tone="b" note="Job cards ready for material" />
         <KpiCard label="Below reorder" value={reorder.data?.length ?? 0} tone={reorder.data?.length ? 'r' : 'g'} note={reorder.data?.length ? 'Indents auto-raised' : 'All above reorder level'} />
       </Row>
-      <Tabs<Tab> tabs={[{ key: 'lots', label: 'Stock by lot' }, { key: 'stock', label: 'Stock by item' }, { key: 'grns', label: 'GRNs' }, { key: 'gate', label: 'Gate entries' }]} value={tab} onChange={setTab} />
+      <Tabs<Tab> tabs={[{ key: 'lots', label: 'Stock by lot' }, { key: 'stock', label: 'Stock by item' }, { key: 'grns', label: 'GRNs' }, { key: 'gate', label: 'Gate entries' }, { key: 'issues', label: 'Issues' }, { key: 'transfers', label: 'Transfers' }, { key: 'counts', label: 'Cycle counts' }]} value={tab} onChange={setTab} />
       <Row style={{ flex: 1 }}>
         {tab === 'lots' && (
           <Card flex={3}>
@@ -189,7 +224,10 @@ export default function StoresPage() {
             />
           </Card>
         )}
-        {tab === 'grns' && <ListCard<Grn> title="Goods receipts" path="/stores/grns" exportName="grns" defaultSort="-doc_date" columns={grnCols} searchPlaceholder="Search GRN or invoice no." />}
+        {tab === 'grns' && <ListCard<Grn> title="Goods receipts" path="/stores/grns" exportName="grns" defaultSort="-doc_date" columns={grnCols} searchPlaceholder="Search GRN or invoice no." onRowClick={(r) => router.push(`/stores/grns/${r.id}`)} />}
+        {tab === 'issues' && <ListCard<Issue> title="Material issues" path="/stores/issues" exportName="material-issues" defaultSort="-doc_date" columns={issueCols} searchPlaceholder="Search issue no." />}
+        {tab === 'transfers' && <ListCard<Transfer> title="Stock transfers" path="/stores/transfers" exportName="stock-transfers" defaultSort="-doc_date" columns={transferCols} searchPlaceholder="Search transfer no." />}
+        {tab === 'counts' && <ListCard<CycleCount> title="Cycle counts" path="/stores/cycle-counts" exportName="cycle-counts" defaultSort="-doc_date" columns={countCols} searchPlaceholder="Search count no." onRowClick={(r) => router.push(`/stores/cycle-counts/${r.id}`)} />}
         {tab === 'gate' && <ListCard<Gate> title="Gate log" path="/stores/gate-entries" exportName="gate-entries" defaultSort="-doc_date" columns={gateCols} searchPlaceholder="Search entry or vehicle" />}
         <Card flex={2}>
           <CardTitle action="Gate log" onAction={() => setTab('gate')}>At the gate</CardTitle>
@@ -204,7 +242,10 @@ export default function StoresPage() {
           ))}
           {issueWo.data && (
             <>
-              <div className="ct" style={{ marginTop: 14 }}>{`Issue list — ${issueWo.data.doc_no}`}</div>
+              <div className="ct" style={{ marginTop: 14 }}>
+                <span>{`Issue list — ${issueWo.data.doc_no}`}</span>
+                {can(me.data, 'material_issue', 'create') && <button onClick={() => setIssue({ woId: issueWo.data!.id })}>Issue now</button>}
+              </div>
               {issueWo.data.materials.filter((m) => Number(m.required_qty) > Number(m.issued_qty)).map((m) => {
                 const avail = (stock.data ?? []).filter((s) => s.item_id === m.item_id && s.warehouse_kind === 'stores').reduce((a, s) => a + s.qty, 0);
                 const need = Number(m.required_qty) - Number(m.issued_qty);
@@ -222,6 +263,9 @@ export default function StoresPage() {
         </Card>
       </Row>
       <GateEntry open={gate} onClose={() => setGate(false)} />
+      {issue && <IssueMaterial open onClose={() => setIssue(null)} stock={stock.data ?? []} workOrderId={issue.woId} />}
+      {transfer && <TransferStock open onClose={() => setTransfer(false)} stock={stock.data ?? []} />}
+      {count && <NewCycleCount open onClose={() => setCount(false)} stock={stock.data ?? []} />}
     </>
   );
 }

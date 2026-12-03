@@ -87,8 +87,13 @@ export class StoresController {
   }
 
   @Get('grns/:id') @Permission('grn', 'view')
-  grnGet(@Param('id') id: string) {
-    return this.prisma.grn.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+  async grnGet(@Param('id') id: string) {
+    const g = await this.prisma.grn.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    // GRN detail screen: names and the POs the lines were received against.
+    const poLines = await this.prisma.po_line.findMany({ where: { id: { in: g.lines.map((l) => l.po_line_id!).filter(Boolean) } }, include: { po: { select: { id: true, doc_no: true } } } });
+    const [named] = await withNames(this.prisma, [g]);
+    const lines = (await withNames(this.prisma, g.lines)).map((l: any) => ({ ...l, po_id: poLines.find((p) => p.id === l.po_line_id)?.po.id ?? null, po_no: poLines.find((p) => p.id === l.po_line_id)?.po.doc_no ?? null }));
+    return { ...named, lines };
   }
 
   @Post('issues') @Permission('material_issue', 'create')
@@ -118,6 +123,30 @@ export class StoresController {
   @Post('cycle-counts/:id/approve') @Permission('cycle_count', 'approve')
   approveCount(@Param('id') id: string) {
     return this.prisma.tx((tx) => this.stores.approveCount(tx, id));
+  }
+
+  @Get('cycle-counts') @Permission('cycle_count', 'view')
+  counts(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('cycle_count', ['doc_no', 'doc_date', 'status', 'created_at', 'warehouse_id'], ['doc_no']).call(this, q, res);
+  }
+
+  @Get('cycle-counts/:id') @Permission('cycle_count', 'view')
+  async countGet(@Param('id') id: string) {
+    const cc = await this.prisma.cycle_count.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    return { ...cc, lines: await withNames(this.prisma, cc.lines) };
+  }
+
+  @Get('issues') @Permission('material_issue', 'view')
+  async issues(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    const r: any = await docList('material_issue', [...DOC_SORT, 'work_order_id'], ['doc_no']).call(this, q, res);
+    if (!r) return r;
+    const wos = await this.prisma.work_order.findMany({ where: { id: { in: r.data.map((x: any) => x.work_order_id).filter(Boolean) } }, select: { id: true, doc_no: true } });
+    return { ...r, data: r.data.map((x: any) => ({ ...x, work_order_no: wos.find((w) => w.id === x.work_order_id)?.doc_no ?? null })) };
+  }
+
+  @Get('transfers') @Permission('stock_transfer', 'view')
+  transfers(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
+    return docList('stock_transfer', ['doc_no', 'doc_date', 'status', 'created_at', 'item_id'], ['doc_no']).call(this, q, res);
   }
 
   @Get('stock') @Permission('stock', 'view')
@@ -227,6 +256,14 @@ export class PurchaseController {
     return docList('indent', [...DOC_SORT, 'origin', 'value_paise'], ['doc_no']).call(this, q, res);
   }
 
+  /** Indent with its lines and the POs raised against them (indent detail and PO-from-indent screens). */
+  @Get('indents/:id') @Permission('indent', 'view')
+  async indentGet(@Param('id') id: string) {
+    const i = await this.prisma.indent.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    const orders = await this.prisma.purchase_order.findMany({ where: { company_id: i.company_id, lines: { some: { indent_line_id: { in: i.lines.map((l) => l.id) } } } }, select: { id: true, doc_no: true, doc_date: true, status: true, vendor_id: true, total_paise: true }, orderBy: { doc_date: 'asc' } });
+    return { ...i, lines: await withNames(this.prisma, i.lines), orders: await withNames(this.prisma, orders) };
+  }
+
   @Post('orders') @Permission('purchase_order', 'create')
   po(@Body() body: unknown) {
     const b = parse(z.object({ plant_id: uuid, vendor_id: uuid, doc_date: dateStr, payment_terms: z.string().optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise, due_date: dateStr, indent_line_id: uuid.optional(), gst_percent: z.coerce.number().optional() })).min(1) }), body);
@@ -240,8 +277,18 @@ export class PurchaseController {
   }
 
   @Get('orders/:id') @Permission('purchase_order', 'view')
-  poGet(@Param('id') id: string) {
-    return this.prisma.purchase_order.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+  async poGet(@Param('id') id: string) {
+    const a = actor();
+    const po = await this.prisma.purchase_order.findFirstOrThrow({ where: { id, company_id: a.companyId }, include: { lines: true } });
+    // PO detail screen: names, the GRNs received against it and (for bill viewers) the bills booked against it.
+    const lineIds = po.lines.map((l) => l.id);
+    const grns = await this.prisma.grn.findMany({ where: { company_id: a.companyId, lines: { some: { po_line_id: { in: lineIds } } } }, select: { id: true, doc_no: true, doc_date: true, status: true, vendor_invoice_no: true }, orderBy: { doc_date: 'asc' } });
+    const seeBills = !!can(a, 'vendor_bill', 'view');
+    const billLines = seeBills ? await this.prisma.vendor_bill_line.findMany({ where: { po_line_id: { in: lineIds }, bill: { kind: { not: 'debit_note' } } }, select: { po_line_id: true, qty: true } }) : [];
+    const bills = seeBills ? await this.prisma.vendor_bill.findMany({ where: { company_id: a.companyId, kind: { not: 'debit_note' }, OR: [{ po_id: po.id }, { lines: { some: { po_line_id: { in: lineIds } } } }] }, select: { id: true, doc_no: true, doc_date: true, status: true, match_status: true, vendor_invoice_no: true, total_paise: true }, orderBy: { doc_date: 'asc' } }) : [];
+    const lines = (await withNames(this.prisma, po.lines)).map((l: any) => ({ ...l, billed_qty: billLines.filter((b) => b.po_line_id === l.id).reduce((s, b) => s + Number(b.qty), 0) }));
+    const [named] = await withNames(this.prisma, [po]);
+    return { ...named, lines, grns, bills };
   }
 
   @Post('orders/:id/send') @Permission('purchase_order', 'edit')
@@ -268,6 +315,26 @@ export class PurchaseController {
   @Get('bills') @Permission('vendor_bill', 'view')
   bills(@Query() q: unknown, @Res({ passthrough: true }) res: any) {
     return docList('vendor_bill', [...DOC_SORT, 'vendor_id', 'due_date', 'match_status', 'kind', 'total_paise'], ['doc_no', 'vendor_invoice_no']).call(this, q, res);
+  }
+
+  /** GRN lines of a vendor not yet fully billed, with PO rate and accepted qty (vendor bill entry screen). */
+  @Get('billable') @Permission('vendor_bill', 'create')
+  async billable(@Query() q: unknown) {
+    const b = parse(z.object({ vendor_id: uuid }), q);
+    const grnLines = await this.prisma.grn_line.findMany({ where: { grn: { company_id: actor().companyId, vendor_id: b.vendor_id } }, include: { grn: { select: { id: true, doc_no: true, doc_date: true, plant_id: true, vendor_invoice_no: true } } }, orderBy: { grn: { doc_date: 'desc' } }, take: 300 });
+    const billed = await this.prisma.vendor_bill_line.findMany({ where: { grn_line_id: { in: grnLines.map((g) => g.id) }, bill: { kind: { not: 'debit_note' } } }, select: { grn_line_id: true, qty: true } });
+    const poLines = await this.prisma.po_line.findMany({ where: { id: { in: grnLines.map((g) => g.po_line_id!).filter(Boolean) } }, include: { po: { select: { id: true, doc_no: true } } } });
+    const rows = grnLines.map((g) => {
+      const p = poLines.find((x) => x.id === g.po_line_id);
+      return {
+        grn_line_id: g.id, grn_id: g.grn.id, grn_no: g.grn.doc_no, grn_date: g.grn.doc_date, plant_id: g.grn.plant_id, vendor_invoice_no: g.grn.vendor_invoice_no,
+        po_id: p?.po.id ?? null, po_no: p?.po.doc_no ?? null, po_line_id: g.po_line_id, item_id: g.item_id, uom: g.uom, heat_no: g.heat_no, qc_status: g.qc_status,
+        received_qty: Number(g.received_qty), accepted_qty: Number(g.accepted_qty), rejected_qty: Number(g.rejected_qty),
+        billed_qty: billed.filter((x) => x.grn_line_id === g.id).reduce((s, x) => s + Number(x.qty), 0),
+        grn_rate_paise: g.rate_paise, po_rate_paise: p?.rate_paise ?? null, gst_percent: p ? Number(p.gst_percent) : null,
+      };
+    });
+    return withNames(this.prisma, rows.filter((r) => r.billed_qty < r.received_qty - 1e-9));
   }
 
   @Get('bills/:id') @Permission('vendor_bill', 'view')

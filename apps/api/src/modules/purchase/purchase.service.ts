@@ -132,6 +132,17 @@ export class PurchaseService implements OnModuleInit {
       },
       include: { lines: true },
     });
+    // Indent lines ordered through this PO: track ordered qty; a fully ordered indent leaves the to-do list.
+    const indentIds = new Set<string>();
+    for (const l of p.lines.filter((x) => x.indent_line_id)) {
+      const il = await tx.indent_line.findUniqueOrThrow({ where: { id: l.indent_line_id! } });
+      await tx.indent_line.update({ where: { id: il.id }, data: { ordered_qty: dec(num(il.ordered_qty) + l.qty) } });
+      indentIds.add(il.indent_id);
+    }
+    for (const indentId of indentIds) {
+      const ls = await tx.indent_line.findMany({ where: { indent_id: indentId } });
+      if (ls.every((x) => num(x.ordered_qty) >= num(x.qty) - 1e-9)) await tx.indent.update({ where: { id: indentId }, data: { status: 'ordered' } });
+    }
     await this.audit.record(tx, 'purchase_order', po.id, 'create', undefined, po);
     await this.bus.emit(tx, { type: 'purchase_order.created', companyId, plantId: p.plant_id, entityType: 'purchase_order', entityId: po.id, payload: { doc_no: docNo, total_paise: total.toString(), auto: !!p.auto } });
     if (!p.auto) {

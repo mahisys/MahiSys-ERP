@@ -7,6 +7,10 @@ export class Clock {
   now(): Date {
     return this.fixed ? new Date(this.fixed) : new Date();
   }
+  /** The fixed time when one is set (tests, simulations), else null. */
+  fixedNow(): Date | null {
+    return this.fixed ? new Date(this.fixed) : null;
+  }
   set(d: Date | string) {
     this.fixed = new Date(d);
   }

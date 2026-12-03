@@ -8,6 +8,7 @@ import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
 import { addDaysStr, can, istToday, useAction, useApi, useLookup, useMe, usePlantId } from '@/lib/hooks';
 import type { DocRow } from '@/lib/types';
+import { NewIndent } from './NewIndent';
 
 interface Indent extends DocRow { origin: string; required_by: string | null; value_paise: string }
 interface Po extends DocRow { vendor_id: string; total_paise: string; committed_date: string | null; acknowledged_at: string | null; payment_terms: string | null }
@@ -121,6 +122,7 @@ export default function PurchasePage() {
   const [rfqId, setRfqId] = useState<string | null>(null);
   const [newRfq, setNewRfq] = useState(false);
   const [quote, setQuote] = useState(false);
+  const [newIndent, setNewIndent] = useState(false);
   const rfqs = useApi<Paged<Rfq>>('/purchase/rfqs', { pageSize: 50, sort: '-created_at' });
   const pos = useApi<Paged<Po>>('/purchase/orders', { pageSize: 500, sort: '-doc_date' });
   const indents = useApi<Paged<Indent>>('/purchase/indents', { pageSize: 500, sort: '-doc_date' });
@@ -187,10 +189,14 @@ export default function PurchasePage() {
                 {rfqs.data!.data.map((r) => <option key={r.id} value={r.id}>{r.doc_no} · {humanize(r.status)}</option>)}
               </select>
             )}
+            {can(me.data, 'indent', 'create') && <Button onClick={() => setNewIndent(true)}>New indent</Button>}
+            {can(me.data, 'purchase_order', 'create') && <Button onClick={() => router.push('/purchase/orders/new')}>New PO</Button>}
+            {can(me.data, 'vendor_bill', 'create') && <Button onClick={() => router.push('/purchase/bills/new')}>Enter vendor bill</Button>}
+            {can(me.data, 'payment', 'create') && <Button onClick={() => router.push('/purchase/payments/new')}>Pay vendor</Button>}
             <Button onClick={() => setNewRfq(true)}>New RFQ</Button>
             {rfq?.status === 'open' && <Button onClick={() => setQuote(true)}>Enter quote</Button>}
             <Button variant="primary" disabled={!best || rfq?.status !== 'open' || !plantId || award.isPending} onClick={() => best && award.mutate(best.vendor_id)}>
-              Create PO
+              Award · create PO
             </Button>
           </>
         }
@@ -217,7 +223,7 @@ export default function PurchasePage() {
       <Row style={{ flex: 1 }}>
         <Card flex={3}>
           <CardTitle action="All open POs" onAction={() => setTab('orders')}>Open purchase orders</CardTitle>
-          <Table rowKey={(p) => p.id} rows={openPos} empty={<EmptyState title="No open POs" />} columns={[
+          <Table rowKey={(p) => p.id} rows={openPos} onRowClick={(p) => router.push(`/purchase/orders/${p.id}`)} empty={<EmptyState title="No open POs" />} columns={[
             { key: 'n', header: 'PO', render: (p) => <b>{p.doc_no}</b> },
             { key: 'v', header: 'Vendor', render: (p) => p.vendor_name ?? '—' },
             { key: 'a', header: 'Value', num: true, render: (p) => formatMoney(p.total_paise, { compact: true }) },
@@ -229,22 +235,23 @@ export default function PurchasePage() {
           <CardTitle action={String(openIndents.length)}>Indents to act on</CardTitle>
           {openIndents.length === 0 && <EmptyState title="No open indents" />}
           {openIndents.slice(0, 4).map((i) => (
-            <ListItem key={i.id} title={i.doc_no} subtitle={`${humanize(i.origin)} · ${formatMoney(i.value_paise, { compact: true })}`} right={<Pill tone={i.status === 'pending_approval' ? 'b' : i.origin === 'rate_contract' ? 'g' : 'a'}>{i.status === 'pending_approval' ? 'Approve' : humanize(i.status)}</Pill>} />
+            <ListItem key={i.id} onClick={() => router.push(`/purchase/indents/${i.id}`)} title={i.doc_no} subtitle={`${humanize(i.origin)} · ${formatMoney(i.value_paise, { compact: true })}`} right={<Pill tone={i.status === 'pending_approval' ? 'b' : i.origin === 'rate_contract' ? 'g' : 'a'}>{i.status === 'pending_approval' ? 'Approve' : humanize(i.status)}</Pill>} />
           ))}
           <div className="ct" style={{ marginTop: 14 }}>Payment proposal — next 15 days</div>
           {(proposal.data ?? []).length === 0 && <EmptyState title="Nothing due" />}
           {(proposal.data ?? []).map((p) => (
-            <ListItem key={p.bill_id} title={p.vendor} subtitle={`${p.doc_no} · due ${formatDayMonth(p.due_date)}`} right={<span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{p.msme && <Pill tone="b">MSME</Pill>}<b>{formatMoney(p.open_paise, { compact: true })}</b></span>} />
+            <ListItem key={p.bill_id} onClick={() => router.push(`/purchase/bills/${p.bill_id}`)} title={p.vendor} subtitle={`${p.doc_no} · due ${formatDayMonth(p.due_date)}`} right={<span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{p.msme && <Pill tone="b">MSME</Pill>}<b>{formatMoney(p.open_paise, { compact: true })}</b></span>} />
           ))}
         </Card>
       </Row>
       <Tabs<Tab> tabs={[{ key: 'orders', label: 'Purchase orders' }, { key: 'indents', label: 'Indents' }, { key: 'rfqs', label: 'RFQs' }, { key: 'bills', label: 'Vendor bills' }]} value={tab} onChange={setTab} />
       <Row>
-        {tab === 'orders' && <ListCard<Po> title="Purchase orders" path="/purchase/orders" exportName="purchase-orders" defaultSort="-doc_date" columns={poCols} searchPlaceholder="Search PO no." />}
-        {tab === 'indents' && <ListCard<Indent> title="Indents" path="/purchase/indents" exportName="indents" defaultSort="-doc_date" columns={indCols} searchPlaceholder="Search indent no." />}
+        {tab === 'orders' && <ListCard<Po> title="Purchase orders" path="/purchase/orders" exportName="purchase-orders" defaultSort="-doc_date" columns={poCols} searchPlaceholder="Search PO no." onRowClick={(r) => router.push(`/purchase/orders/${r.id}`)} />}
+        {tab === 'indents' && <ListCard<Indent> title="Indents" path="/purchase/indents" exportName="indents" defaultSort="-doc_date" columns={indCols} searchPlaceholder="Search indent no." onRowClick={(r) => router.push(`/purchase/indents/${r.id}`)} />}
         {tab === 'rfqs' && <ListCard<Rfq> title="Requests for quotation" path="/purchase/rfqs" exportName="rfqs" defaultSort="-created_at" columns={rfqCols} searchPlaceholder="Search RFQ no." onRowClick={(r) => { setRfqId(r.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }} selectedKey={rfq?.id} />}
-        {tab === 'bills' && <ListCard<Bill> title="Vendor bills" path="/purchase/bills" exportName="vendor-bills" defaultSort="due_date" columns={billCols} searchPlaceholder="Search bill or invoice no." />}
+        {tab === 'bills' && <ListCard<Bill> title="Vendor bills" path="/purchase/bills" exportName="vendor-bills" defaultSort="due_date" columns={billCols} searchPlaceholder="Search bill or invoice no." onRowClick={(r) => router.push(r.kind === 'debit_note' ? `/notes/debit/${r.id}` : `/purchase/bills/${r.id}`)} />}
       </Row>
+      <NewIndent open={newIndent} onClose={() => setNewIndent(false)} />
       <NewRfq open={newRfq} onClose={() => setNewRfq(false)} onCreated={setRfqId} indents={openIndents} />
       {rfq && <EnterQuote rfq={rfq} open={quote} onClose={() => setQuote(false)} />}
     </>
