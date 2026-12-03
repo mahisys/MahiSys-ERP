@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Card, CardTitle, DocHeader, EmptyState, FieldBox, Modal, Pill, Row, StatusPill, Table, formatDate, formatMoney, formatQty, useToast } from '@mahisys/ui';
@@ -10,6 +11,9 @@ import { istToday, useApi, useLookup, usePlantId } from '@/lib/hooks';
 import type { CostSheet, Quotation } from '@/lib/types';
 
 interface EnquiryLine { id: string; item_id: string | null; description: string; qty: string; uom: string; needs_feasibility: boolean }
+
+/** Opens the new-item form in Engineering, filled in from the enquiry line. */
+const newItemHref = (l: EnquiryLine) => `/engineering?new=1&name=${encodeURIComponent(l.description)}&uom=${encodeURIComponent(l.uom)}`;
 interface EnquiryDetail {
   id: string;
   plant_id: string;
@@ -125,7 +129,13 @@ function MakeQuotation({ e, open, onClose }: { e: EnquiryDetail; open: boolean; 
     >
       {e.lines.length > quotable.length && (
         <div className="note pa" style={{ marginBottom: 10 }}>
-          {e.lines.length - quotable.length} line(s) are for items not in the item master yet. Add the item (with its BOM and routing) in Engineering, then log it again to quote it.
+          {e.lines.length - quotable.length} line(s) are for items not in the item master yet. Add the item (with its BOM and routing) in Engineering, then log it again to quote it:{' '}
+          {e.lines.filter((l) => !l.item_id).map((l, i) => (
+            <span key={l.id}>
+              {i > 0 && ', '}
+              <Link href={newItemHref(l)}>add “{l.description}” as a new item</Link>
+            </span>
+          ))}
         </div>
       )}
       {!drafts.length ? (
@@ -209,7 +219,7 @@ export default function EnquiryPage() {
         <Card flex={3}>
           <CardTitle>What the customer asked for</CardTitle>
           <Table rowKey={(l) => l.id} rows={d.lines} columns={[
-            { key: 'i', header: 'Item', render: (l) => <b>{l.item_id ? `${items.code(l.item_id)} · ${items.name(l.item_id)}` : 'New item'}</b> },
+            { key: 'i', header: 'Item', render: (l) => (l.item_id ? <b>{`${items.code(l.item_id)} · ${items.name(l.item_id)}`}</b> : <><b>New item</b> · <Link href={newItemHref(l)}>Add to item master</Link></>) },
             { key: 'd', header: 'Description', render: (l) => l.description },
             { key: 'q', header: 'Qty', num: true, render: (l) => formatQty(l.qty, l.uom) },
           ]} />

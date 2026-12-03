@@ -1,10 +1,12 @@
 'use client';
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Card, CardTitle, EmptyState, KpiCard, PageHeader, Pill, Row, StatusPill, Table, Tabs, formatDate, humanize, type Column } from '@mahisys/ui';
+import { Button, Card, CardTitle, EmptyState, KpiCard, PageHeader, Pill, Row, StatusPill, Table, Tabs, formatDate, humanize, type Column } from '@mahisys/ui';
 import { ListCard } from '@/components/ListCard';
 import type { Paged } from '@/lib/api';
-import { useApi, useLookup } from '@/lib/hooks';
+import { can, useApi, useLookup, useMe } from '@/lib/hooks';
+import { entityDef } from '@/lib/masters';
+import { MasterForm } from '../masters/_components/MasterForm';
 import type { MasterRow } from '@/lib/hooks';
 
 interface Ecn { id: string; doc_no?: string; item_id: string; description: string; to_revision: string; wip_decision: string; status: string; created_at: string; impact?: unknown }
@@ -16,6 +18,10 @@ export default function EngineeringPage() {
   const params = useSearchParams();
   const [tab, setTab] = useState<'items' | 'ecns'>(params.get('tab') === 'ecns' ? 'ecns' : 'items');
   const ecns = useApi<Ecn[]>('/engineering/ecns');
+  const me = useMe();
+  // ?new=1&name=…&uom=… opens the new-item form (linked from an enquiry line that has no item yet).
+  const [newItem, setNewItem] = useState(() => !!params.get('new'));
+  const prefill = Object.fromEntries((['name', 'code', 'uom'] as const).flatMap((k) => (params.get(k) ? [[k, params.get(k)!]] : [])));
   const items = useLookup('item');
   const all = useApi<Paged<MasterRow>>('/masters/item', { pageSize: 500, sort: 'code' });
   const rows = all.data?.data ?? [];
@@ -30,7 +36,11 @@ export default function EngineeringPage() {
   ];
   return (
     <>
-      <PageHeader title="Engineering" sub="Item master, bills of materials, routings, drawings and change notes" />
+      <PageHeader
+        title="Engineering"
+        sub="Item master, bills of materials, routings, drawings and change notes"
+        actions={can(me.data, 'item', 'create') ? <Button variant="primary" onClick={() => setNewItem(true)}>+ New item</Button> : undefined}
+      />
       <Row>
         <KpiCard label="Items" value={all.data?.total ?? '—'} tone="b" note={`${rows.filter((r) => r.type === 'finished').length} finished goods`} />
         <KpiCard label="Made in-house" value={rows.filter((r) => r.make_or_buy === 'make').length} tone="m" note="With BOM and routing" />
@@ -56,6 +66,7 @@ export default function EngineeringPage() {
           </Card>
         )}
       </Row>
+      {newItem && <MasterForm def={entityDef('item')!} prefill={prefill} onClose={() => setNewItem(false)} onSaved={(r) => router.push(`/engineering/items/${r.id}`)} />}
     </>
   );
 }

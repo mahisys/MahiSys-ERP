@@ -20,6 +20,8 @@ interface MasterCfg {
   /** Sensitive fields hidden unless the actor has `<resource>:view_cost` (field-level permission). */
   sensitive?: string[];
   validate?: (b: any) => void;
+  /** The table has no `custom` JSON column (no custom fields on this master). */
+  noCustom?: boolean;
 }
 
 const gstinCheck = (field: string) => (b: any) => {
@@ -87,12 +89,13 @@ const CFG: Record<string, MasterCfg> = {
     sortable: ['code', 'name', 'status'],
     search: ['code', 'name'],
   },
-  transporter: { model: 'transporter', schema: z.object({ code: z.string(), name: z.string(), gstin: z.string().optional(), whatsapp: z.string().optional() }), sortable: ['code', 'name'], search: ['code', 'name'] },
+  transporter: { model: 'transporter', schema: z.object({ code: z.string(), name: z.string(), gstin: z.string().optional(), whatsapp: z.string().optional() }), sortable: ['code', 'name'], search: ['code', 'name'], noCustom: true },
   tool: {
     model: 'tool',
     schema: z.object({ code: z.string(), name: z.string(), kind: z.enum(['tool', 'die', 'mould', 'fixture', 'gauge']), life_limit: z.coerce.number().int().positive(), life_unit: z.enum(['strokes', 'shots', 'pieces']), warn_percent: z.coerce.number().int().optional() }),
     sortable: ['code', 'name', 'used_life'],
     search: ['code', 'name'],
+    noCustom: true,
   },
   warehouse: {
     model: 'warehouse',
@@ -100,7 +103,7 @@ const CFG: Record<string, MasterCfg> = {
     sortable: ['code', 'name', 'kind'],
     search: ['code', 'name'],
   },
-  instrument: { model: 'instrument', schema: z.object({ code: z.string(), name: z.string(), calibration_due: z.string() }), sortable: ['code', 'calibration_due'], search: ['code', 'name'] },
+  instrument: { model: 'instrument', schema: z.object({ code: z.string(), name: z.string(), calibration_due: z.string() }), sortable: ['code', 'calibration_due'], search: ['code', 'name'], noCustom: true },
 };
 
 const toData = (b: any) => {
@@ -157,8 +160,8 @@ export class MastersController {
     c.validate?.(b);
     const a = actor();
     return this.prisma.tx(async (tx) => {
-      const customVals = await this.custom.validateCustom(tx, a.companyId, entity, b.custom);
-      const row = await (tx as any)[c.model].create({ data: { ...toData(b), custom: customVals, company_id: a.companyId } });
+      const customVals = c.noCustom ? undefined : await this.custom.validateCustom(tx, a.companyId, entity, b.custom);
+      const row = await (tx as any)[c.model].create({ data: { ...toData(b), ...(c.noCustom ? {} : { custom: customVals }), company_id: a.companyId } });
       await this.audit.record(tx, entity, row.id, 'create', undefined, row);
       await this.bus.emit(tx, { type: `${entity}.created`, companyId: a.companyId, entityType: entity, entityId: row.id, payload: { code: row.code } });
       return row;

@@ -9,12 +9,15 @@ import { can, istToday, useAction, useApi, useLookup, useMe, type MasterRow } fr
 import { drawingMime, nextRevision } from '@/lib/drawings';
 import { useQueryClient } from '@tanstack/react-query';
 import type { WorkOrder } from '@/lib/types';
+import { entityDef } from '@/lib/masters';
+import { MasterForm } from '../../../masters/_components/MasterForm';
+import { NewBomForm, NewRoutingForm, type ExistingBomLine, type ExistingOp } from '../../_components/BomRoutingForms';
 
 interface TreeNode { level: number; item_id: string; code: string; name: string; uom: string; qty: number; line_kind: string; scrap_percent: number; children: TreeNode[] }
-interface RoutingOp { id: string; seq: number; name: string; work_centre_id: string; setup_minutes: string; cycle_minutes: string; is_outside: boolean; jobwork_vendor_id: string | null; is_inspection_point: boolean }
+interface RoutingOp { id: string; seq: number; name: string; work_centre_id: string; setup_minutes: string; cycle_minutes: string; is_outside: boolean; jobwork_vendor_id: string | null; jobwork_rate_paise?: string | null; is_inspection_point: boolean }
 interface ItemDetail {
   item: MasterRow & { type: string; uom: string; standard_cost_paise?: string; production_mode?: string; updated_at: string };
-  boms: { id: string; revision: number; status: string; lines: unknown[] }[];
+  boms: { id: string; revision: number; status: string; created_at?: string; lines: ExistingBomLine[] }[];
   routing: { id: string; revision: number; operations: RoutingOp[] } | null;
   drawing: { id: string; number: string; title: string; revisions: { id: string; revision: string; status: string; released_at: string | null; created_at: string; file_id: string | null }[] } | null;
   whereUsed: { parent: MasterRow; qty?: string }[];
@@ -47,10 +50,13 @@ export default function ItemPage() {
   const qc = useQueryClient();
   const [upload, setUpload] = useState<{ revision: string; file: File | null; number: string; title: string } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [form, setForm] = useState<'bom' | 'routing' | 'item' | null>(null);
+  const releaseBom = useAction<string>((bid) => `/engineering/boms/${bid}/release`, { body: () => ({}), invalidate: ['/engineering/items'], success: 'BOM released. Planning and costing now use it.' });
   const release = useAction<string>((rid) => `/engineering/drawing-revisions/${rid}/release`, { body: () => ({}), invalidate: [`/engineering/items/${id}`, '/production'], success: 'Revision released. Open job cards now show it on the shop floor.' });
   const ecns = useApi<Ecn[]>('/engineering/ecns');
   const stock = useApi<StockRow[]>('/stores/stock');
   const wcs = useLookup('work_centre');
+  const bomItems = useLookup('item');
   const vendors = useLookup('vendor');
   const openWos = useApi<Paged<WorkOrder>>('/production/work-orders', { pageSize: 1, sort: '-doc_date', filter: JSON.stringify({ item_id: id, status: ['draft', 'released', 'in_progress'] }) });
   const save = useAction<void>(() => '/engineering/ecns', {
@@ -105,8 +111,10 @@ export default function ItemPage() {
 
   const routingCard = (
     <Card flex={2}>
-      <CardTitle>Routing{routing ? ` — rev ${routing.revision}` : ''}</CardTitle>
-      {!routing && <EmptyState title="No released routing">Bought-out items have no routing.</EmptyState>}
+      <CardTitle action={can(me.data, 'routing', 'create') ? (routing ? 'Change routing' : '+ New routing') : undefined} onAction={() => setForm('routing')}>
+        Routing{routing ? ` — rev ${routing.revision}` : ''}
+      </CardTitle>
+      {!routing && <EmptyState title="No released routing">{item.make_or_buy === 'make' ? 'Add the operations so work orders get job cards.' : 'Bought-out items have no routing.'}</EmptyState>}
       {routing?.operations.map((o) => (
         <ListItem
           key={o.id}
@@ -151,6 +159,7 @@ export default function ItemPage() {
         ]}
         actions={
           <>
+            {can(me.data, 'item', 'edit') && <Button onClick={() => setForm('item')}>Edit item</Button>}
             <Button onClick={() => setTab('drawings')}>Drawings</Button>
             <Button variant="primary" onClick={() => setNewEcn(true)}>
               New change note
@@ -162,7 +171,9 @@ export default function ItemPage() {
       <Row style={{ flex: 1 }}>
         {(tab === 'bom' || tab === 'routing') && (
           <Card flex={3}>
-            <CardTitle>Bill of materials — {levels} {levels === 1 ? 'level' : 'levels'}</CardTitle>
+            <CardTitle action={can(me.data, 'bom', 'create') ? '+ New BOM' : undefined} onAction={() => setForm('bom')}>
+              Bill of materials — {levels} {levels === 1 ? 'level' : 'levels'}
+            </CardTitle>
             <Table
               rowKey={(r) => `${r.level}-${r.item_id}`}
               rows={rows}
@@ -175,6 +186,20 @@ export default function ItemPage() {
                 { key: 'st', header: 'Stock', num: true, render: (r) => { const s = stockBy.get(r.item_id); return r.line_kind === 'made' && !s ? '—' : formatQty(s?.qty ?? 0, s?.uom ?? r.uom); } },
               ]}
             />
+            {boms.length > 0 && (
+              <>
+                <div className="ct" style={{ marginTop: 18 }}>BOM revisions</div>
+                {boms.map((b) => (
+                  <ListItem
+                    key={b.id}
+                    title={<>Rev {b.revision} <StatusPill status={b.status} /></>}
+                    subtitle={b.lines.map((l) => `${bomItems.code(l.child_item_id)} × ${formatQty(l.qty, l.uom)}${Number(l.scrap_percent) ? ` (+${Number(l.scrap_percent)}%)` : ''}`).join(', ')}
+                    right={b.status === 'draft' && can(me.data, 'bom', 'approve') ? <Button small disabled={releaseBom.isPending} onClick={() => releaseBom.mutate(b.id)}>Release</Button> : null}
+                  />
+                ))}
+                {boms.some((b) => b.status === 'draft') && <div className="note pa" style={{ marginTop: 10 }}>A draft BOM is not used until it is released. Releasing it replaces the current released BOM.</div>}
+              </>
+            )}
           </Card>
         )}
         {tab === 'drawings' && (
@@ -253,6 +278,9 @@ export default function ItemPage() {
         <Field label="New revision" id="ecn-r"><input id="ecn-r" className="inp" value={ecn.to_revision} onChange={(e) => setEcn({ ...ecn, to_revision: e.target.value })} /></Field>
         <Field label="Work in progress" id="ecn-w"><Select id="ecn-w" value={ecn.wip_decision} onChange={(v) => setEcn({ ...ecn, wip_decision: v })} options={[{ value: 'use_up', label: 'Use up' }, { value: 'rework', label: 'Rework' }, { value: 'scrap', label: 'Scrap' }]} /></Field>
       </Modal>
+      {form === 'item' && <MasterForm def={entityDef('item')!} row={item} onClose={() => setForm(null)} />}
+      {form === 'bom' && <NewBomForm itemId={id} itemCode={item.code} revision={(boms[0]?.revision ?? 0) + 1} copyFrom={(boms.find((b) => b.status === 'released') ?? boms[0])?.lines} onClose={() => setForm(null)} />}
+      {form === 'routing' && <NewRoutingForm itemId={id} itemCode={item.code} copyFrom={routing?.operations as ExistingOp[] | undefined} onClose={() => setForm(null)} />}
     </>
   );
 }
