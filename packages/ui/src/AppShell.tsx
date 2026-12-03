@@ -10,6 +10,7 @@ export interface NavItem {
 /** Nav order from SPEC §13.2. */
 export const MAIN_NAV: NavItem[] = [
   { label: 'Dashboard', href: '/' },
+  { label: 'How to use', href: '/help' },
   { label: 'Sales', href: '/sales' },
   { label: 'Engineering', href: '/engineering' },
   { label: 'Masters', href: '/masters' },

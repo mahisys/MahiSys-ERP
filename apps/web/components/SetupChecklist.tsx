@@ -47,7 +47,7 @@ export function SetupChecklist() {
   return (
     <Card>
       <CardTitle action={<button className="btn" onClick={() => { try { localStorage.setItem(KEY, '1'); } catch { /* private window */ } setHidden(true); }}>Hide</button>}>
-        Get started · {doneCount} of {checkable.length} done
+        Get started · {doneCount} of {checkable.length} done · <Link href="/help">How to use</Link>
       </CardTitle>
       {steps.map((s, i) => (
         <div className="li" key={s.title} style={{ alignItems: 'flex-start' }}>
