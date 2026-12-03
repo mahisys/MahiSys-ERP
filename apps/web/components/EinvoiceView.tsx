@@ -63,7 +63,7 @@ export function EinvoiceView({ id }: { id: string }) {
   const [cancel, setCancel] = useState(false);
   const [reason, setReason] = useState({ code: '', remark: '' });
   const retry = useAction<void>(() => `/dispatch/invoices/${id}/retry-irn`, { body: () => ({}), invalidate: ['/dispatch'], success: 'IRN request sent again.' });
-  const doCancel = useAction<void>(() => `/dispatch/invoices/${id}/cancel`, { body: () => ({ reason_code: reason.code, remark: reason.remark }), invalidate: ['/dispatch', '/accounts'], success: 'IRN cancelled and the voucher reversed.' });
+  const doCancel = useAction<void>(() => `/dispatch/invoices/${id}/cancel`, { body: () => ({ reason_code: reason.code, remark: reason.remark }), invalidate: ['/dispatch', '/accounts'], success: 'Invoice cancelled: IRN (if any) cancelled, voucher reversed and stock put back.' });
 
   const k = useMemo(() => {
     const all = recent.data?.data ?? [];
@@ -109,6 +109,7 @@ export function EinvoiceView({ id }: { id: string }) {
             ) : (
               d.einvoice_status !== 'cancelled' && <Button disabled={retry.isPending} onClick={() => retry.mutate()}>Retry IRN</Button>
             )}
+            {d.einvoice_status !== 'generated' && d.doc_type === 'INV' && d.status === 'saved' && <Button onClick={() => setCancel(true)}>Cancel invoice</Button>}
             {d.doc_type === 'INV' && d.status === 'saved' && can(me.data, 'credit_note', 'create') && (
               <Button onClick={() => router.push(`/notes/credit/new?invoice=${id}`)}>Raise credit note</Button>
             )}
@@ -226,7 +227,7 @@ export function EinvoiceView({ id }: { id: string }) {
           </Card>
         </div>
       </Row>
-      <Modal open={cancel} title="Cancel IRN" onClose={() => setCancel(false)} actions={<Button variant="primary" disabled={!reason.code || reason.remark.length < 3 || doCancel.isPending} onClick={() => doCancel.mutate(undefined, { onSuccess: () => setCancel(false) })}>Cancel IRN</Button>}>
+      <Modal open={cancel} title={d.einvoice_status === 'generated' ? 'Cancel IRN' : 'Cancel invoice'} onClose={() => setCancel(false)} actions={<Button variant="primary" disabled={!reason.code || reason.remark.length < 3 || doCancel.isPending} onClick={() => doCancel.mutate(undefined, { onSuccess: () => setCancel(false) })}>{d.einvoice_status === 'generated' ? 'Cancel IRN' : 'Cancel invoice'}</Button>}>
         <div className="sub" style={{ marginTop: 0, marginBottom: 12 }}>Allowed only within the cancellation window. After that, raise a credit note.</div>
         <Field label="Reason" id="c-r"><Select id="c-r" value={reason.code} onChange={(v) => setReason({ ...reason, code: v })} options={[{ value: '1', label: 'Duplicate' }, { value: '2', label: 'Data entry mistake' }, { value: '3', label: 'Order cancelled' }, { value: '4', label: 'Other' }]} /></Field>
         <Field label="Remark" id="c-m"><input id="c-m" className="inp" value={reason.remark} onChange={(ev) => setReason({ ...reason, remark: ev.target.value })} /></Field>

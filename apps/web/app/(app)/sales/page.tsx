@@ -7,6 +7,7 @@ import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
 import { istToday, useAction, useApi, useLookup, usePlantId } from '@/lib/hooks';
 import type { DocRow, Quotation, SalesOrder } from '@/lib/types';
+import { NewSalesOrder } from './NewSalesOrder';
 
 type Tab = 'orders' | 'quotations' | 'enquiries';
 interface Enquiry extends DocRow { customer_id: string; channel: string; required_by: string | null }
@@ -54,6 +55,7 @@ export default function SalesPage() {
   const params = useSearchParams();
   const [tab, setTab] = useState<Tab>((params.get('tab') as Tab) || 'orders');
   const [newEnq, setNewEnq] = useState(false);
+  const [newSo, setNewSo] = useState(params.get('new') === 'order');
   const customers = useLookup('customer');
   const orders = useApi<Paged<SalesOrder>>('/sales/orders', { pageSize: 500, sort: '-doc_date' });
   const quotes = useApi<Paged<Quotation>>('/sales/quotations', { pageSize: 500, sort: '-doc_date' });
@@ -104,7 +106,7 @@ export default function SalesPage() {
 
   return (
     <>
-      <PageHeader title="Sales" sub="Enquiries, quotations and orders · every quote becomes the order without retyping" actions={<Button variant="primary" onClick={() => setNewEnq(true)}>+ New enquiry</Button>} />
+      <PageHeader title="Sales" sub="Enquiries, quotations and orders · every quote becomes the order without retyping" actions={<><Button onClick={() => setNewSo(true)}>+ New sales order</Button><Button variant="primary" onClick={() => setNewEnq(true)}>+ New enquiry</Button></>} />
       <Row>
         <KpiCard label="Open order book" value={formatMoney(k.value, { compact: true })} tone="b" note={`${k.open} open orders`} />
         <KpiCard label="Orders at risk" value={k.atRisk} tone={k.atRisk ? 'r' : 'g'} note={k.atRisk ? 'Delivery date may slip' : 'All on track'} />
@@ -143,6 +145,7 @@ export default function SalesPage() {
         </Card>
       </Row>
       <NewEnquiry open={newEnq} onClose={() => setNewEnq(false)} />
+      {newSo && <NewSalesOrder open={newSo} onClose={() => setNewSo(false)} />}
     </>
   );
 }

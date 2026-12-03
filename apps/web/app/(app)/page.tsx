@@ -8,6 +8,7 @@ import { addDaysStr, istToday, useApi, useMe } from '@/lib/hooks';
 import { entityHref, entityTag } from '@/lib/links';
 import type { DashboardData, HomeLists } from '@/lib/types';
 import { TaskLists } from '@/components/TaskLists';
+import { ComplianceCalendar } from '@/components/ComplianceCalendar';
 
 function greeting(now: Date) {
   const h = new Date(now.getTime() + 330 * 60_000).getUTCHours();
@@ -123,7 +124,7 @@ function OwnerDashboard() {
         actions={
           <>
             <Button onClick={() => downloadCsv('/sales/orders', { sort: '-doc_date' }, 'open-orders').catch((e: Error) => toast(e.message, 'bad'))}>Export</Button>
-            <Button variant="primary" onClick={() => router.push('/sales')}>
+            <Button variant="primary" onClick={() => router.push('/sales?new=order')}>
               + New Sales Order
             </Button>
           </>
@@ -214,6 +215,7 @@ export default function HomePage() {
       ) : (
         <PageHeader title={`${greeting(new Date())}${name ? `, ${name}` : ''}`} sub={`Your work today · ${formatLongDay(new Date())}`} />
       )}
+      <ComplianceCalendar limit={5} />
       {isOwner && <h2 style={{ fontFamily: 'Space Grotesk', fontSize: 19, marginTop: 8 }}>My tasks — sorted by rupee impact</h2>}
       <TaskLists data={home.data} isOwner={isOwner} loading={home.isLoading} />
     </>

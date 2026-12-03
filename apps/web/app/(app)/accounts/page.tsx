@@ -2,7 +2,8 @@
 import { Fragment, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Button, Card, CardTitle, EmptyState, KpiCard, PageHeader, Pill, Row, Table, Tabs, formatDate, formatDayMonth, formatLakh, formatMoney, humanize, toPaise, useToast } from '@mahisys/ui';
-import { useApi } from '@/lib/hooks';
+import { can, useApi, useMe } from '@/lib/hooks';
+import { CustomerReceipt, MatchLine, NewLedgerAccount, NewVoucher, PeriodsCard, ReverseVoucher, type BrsBank } from './forms';
 import { post } from '@/lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { entityHref } from '@/lib/links';
@@ -15,17 +16,19 @@ interface BsGroup { group: string; amount_paise: string; accounts: { account_id:
 interface Bs { asOf: string; assets: BsGroup[]; liabilities: BsGroup[]; equity: BsGroup[]; totalAssets_paise: string; totalLiabilitiesAndEquity_paise: string; balanced: boolean }
 interface Chart { groups: { id: string; name: string }[]; accounts: { id: string; code: string; name: string; is_bank: boolean; key: string | null; group_id: string }[] }
 interface LedgerRes { opening_paise: string; closing_paise: string; rows: { id: string; doc_date: string; debit_paise: string; credit_paise: string; running_paise: string; source_type: string | null; source_id: string | null; voucher: { doc_no: string; voucher_type: string; narration: string | null } }[] }
-interface Voucher { id: string; doc_no: string; doc_date: string; voucher_type: string; narration: string | null; source_type: string | null; source_id: string | null; lines: { debit_paise: string; credit_paise: string }[] }
+interface Voucher { id: string; doc_no: string; doc_date: string; voucher_type: string; narration: string | null; source_type: string | null; source_id: string | null; status?: string; reversal_of?: string | null; lines: { debit_paise: string; credit_paise: string }[] }
 
-type Tab = 'gl' | 'tb' | 'pl' | 'bs' | 'day' | 'bank';
+type Tab = 'gl' | 'tb' | 'pl' | 'bs' | 'day' | 'bank' | 'periods';
 interface Bank { id: string; bank_name: string; account_no_masked: string; ifsc: string | null; ledger_account_id: string }
-interface Brs { as_of: string; balance_per_books_paise: string; balance_per_bank_paise: string; unpresented: { voucher: string; date: string; amount_paise: string; narration: string | null }[]; not_in_books: { date: string; description: string | null; amount_paise: string }[]; reconciles: boolean }
+interface Brs { as_of: string; balance_per_books_paise: string; balance_per_bank_paise: string; unpresented: { id: string; voucher: string; date: string; amount_paise: string; narration: string | null }[]; not_in_books: { id: string; date: string; description: string | null; amount_paise: string }[]; reconciles: boolean }
 
 function BankReco() {
   const toast = useToast();
   const qc = useQueryClient();
   const banks = useApi<Bank[]>('/accounts/banks');
   const [sel, setSel] = useState<string | null>(null);
+  const [matching, setMatching] = useState<BrsBank | null>(null);
+  const me = useMe();
   const bank = banks.data?.find((b) => b.id === sel) ?? banks.data?.[0];
   const brs = useApi<Brs>(bank ? `/accounts/banks/${bank.id}/brs` : null);
   const b = brs.data;
@@ -71,18 +74,20 @@ function BankReco() {
               <div className="fld" style={{ flex: 1, margin: 0 }}><small>As on</small><b>{formatDate(b.as_of)}</b></div>
             </div>
             <div className="ct">Entered in books, not yet in the bank</div>
-            <Table rowKey={(r) => `${r.voucher}-${r.date}`} rows={b.unpresented} empty={<EmptyState title="Nothing pending" />} columns={[
+            <Table rowKey={(r) => r.id ?? `${r.voucher}-${r.date}`} rows={b.unpresented} empty={<EmptyState title="Nothing pending" />} columns={[
               { key: 'd', header: 'Date', render: (r) => formatDayMonth(r.date) },
               { key: 'v', header: 'Voucher', render: (r) => <b>{r.voucher}</b> },
               { key: 'n', header: 'Narration', render: (r) => r.narration ?? '—' },
               { key: 'a', header: 'Amount ₹', num: true, render: (r) => formatMoney(r.amount_paise, { plain: true, decimals: 2 }) },
             ]} />
             <div className="ct" style={{ marginTop: 14 }}>In the bank, not yet in books</div>
-            <Table rowKey={(r) => `${r.date}-${r.description}-${r.amount_paise}`} rows={b.not_in_books} empty={<EmptyState title="Nothing pending" />} columns={[
+            <Table rowKey={(r) => r.id ?? `${r.date}-${r.description}-${r.amount_paise}`} rows={b.not_in_books} empty={<EmptyState title="Nothing pending" />} columns={[
               { key: 'd', header: 'Date', render: (r) => formatDayMonth(r.date) },
               { key: 'n', header: 'Description', render: (r) => r.description ?? '—' },
               { key: 'a', header: 'Amount ₹', num: true, render: (r) => formatMoney(r.amount_paise, { plain: true, decimals: 2 }) },
+              ...(can(me.data, 'voucher', 'edit') ? [{ key: 'm', header: '', render: (r: Brs['not_in_books'][number]) => <Button small onClick={() => setMatching(r)}>Match</Button> }] : []),
             ]} />
+            {bank && <MatchLine bankId={bank.id} line={matching} candidates={b.unpresented} onClose={() => setMatching(null)} />}
           </>
         )}
       </Card>
@@ -153,6 +158,9 @@ export default function AccountsPage() {
   const [tab, setTab] = useState<Tab>('tb');
   const [expand, setExpand] = useState(false);
   const [acct, setAcct] = useState<string | null>(null);
+  const [modal, setModal] = useState<'receipt' | 'voucher' | 'ledger' | null>(null);
+  const [reversing, setReversing] = useState<Voucher | null>(null);
+  const me = useMe();
   const tb = useApi<Tb>('/accounts/trial-balance');
   const pl = useApi<{ current: PlPeriod; previous: PlPeriod }>('/accounts/profit-loss');
   const bs = useApi<Bs>('/accounts/balance-sheet');
@@ -211,11 +219,15 @@ export default function AccountsPage() {
   return (
     <>
       <PageHeader
-        title={`Accounts · ${{ gl: 'General ledger', tb: 'Trial balance', pl: 'Profit and loss', bs: 'Balance sheet', day: 'Day book', bank: 'Bank reconciliation' }[tab]}`}
+        title={`Accounts · ${{ gl: 'General ledger', tb: 'Trial balance', pl: 'Profit and loss', bs: 'Balance sheet', day: 'Day book', bank: 'Bank reconciliation', periods: 'Periods' }[tab]}`}
         sub={`${fy} · figures in ₹ lakh · every voucher posted from its source document`}
         actions={
           <>
+            {can(me.data, 'payment', 'create') && <Button variant="primary" onClick={() => setModal('receipt')}>+ Customer receipt</Button>}
+            {can(me.data, 'voucher', 'create') && <Button onClick={() => setModal('voucher')}>+ Voucher</Button>}
+            {can(me.data, 'ledger_account', 'create') && <Button onClick={() => setModal('ledger')}>+ Ledger account</Button>}
             <Link className="btn" href="/notes">Credit and debit notes</Link>
+            <Link className="btn" href="/accounts/compliance">Compliance calendar</Link>
             <Button onClick={() => setTab('day')}>Day book</Button>
             <Button onClick={exportTb}>Export to Excel</Button>
           </>
@@ -227,7 +239,7 @@ export default function AccountsPage() {
         <KpiCard label="Payables" value={formatMoney(pay, { compact: true })} tone="b" note="Vendor control account" />
         <KpiCard label="Profit, this year" value={formatMoney(profit, { compact: true })} tone={profit >= 0n ? 'g' : 'r'} note={sales ? `${(Number((profit * 1000n) / sales) / 10).toFixed(1)}% of sales` : 'No sales yet'} />
       </Row>
-      <Tabs<Tab> tabs={[{ key: 'gl', label: 'General ledger' }, { key: 'tb', label: 'Trial balance' }, { key: 'pl', label: 'Profit and loss' }, { key: 'bs', label: 'Balance sheet' }, { key: 'day', label: 'Day book' }, { key: 'bank', label: 'Bank reconciliation' }]} value={tab} onChange={setTab} />
+      <Tabs<Tab> tabs={[{ key: 'gl', label: 'General ledger' }, { key: 'tb', label: 'Trial balance' }, { key: 'pl', label: 'Profit and loss' }, { key: 'bs', label: 'Balance sheet' }, { key: 'day', label: 'Day book' }, { key: 'bank', label: 'Bank reconciliation' }, { key: 'periods', label: 'Periods' }]} value={tab} onChange={setTab} />
       <Row style={{ flex: 1 }}>
         {tab === 'tb' && (
           <Card flex={3}>
@@ -344,11 +356,13 @@ export default function AccountsPage() {
                 { key: 't', header: 'Type', render: (v) => humanize(v.voucher_type) },
                 { key: 'x', header: 'Narration', render: (v) => v.narration ?? '—' },
                 { key: 'a', header: 'Amount', num: true, render: (v) => formatLakh(v.lines.reduce((s, l) => s + big(l.debit_paise), 0n), 2) },
+                { key: 'r', header: '', render: (v) => (v.status === 'reversed' ? <Pill tone="n">Reversed</Pill> : v.source_type === 'manual' && !v.reversal_of && can(me.data, 'voucher', 'cancel') ? <Button small onClick={() => setReversing(v)}>Reverse</Button> : null) },
               ]}
             />
           </Card>
         )}
         {tab === 'bank' && <BankReco />}
+        {tab === 'periods' && <PeriodsCard />}
         {tab !== 'gl' && tab !== 'bank' && (
           <div className="f2" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
             <BalanceSheetMini bs={bs.data} />
@@ -356,6 +370,10 @@ export default function AccountsPage() {
           </div>
         )}
       </Row>
+      {modal === 'receipt' && <CustomerReceipt open onClose={() => setModal(null)} />}
+      {modal === 'voucher' && <NewVoucher open onClose={() => setModal(null)} />}
+      {modal === 'ledger' && <NewLedgerAccount open onClose={() => setModal(null)} />}
+      <ReverseVoucher voucher={reversing} onClose={() => setReversing(null)} />
     </>
   );
 }

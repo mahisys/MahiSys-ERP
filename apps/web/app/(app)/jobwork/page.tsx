@@ -4,8 +4,9 @@ import { useSearchParams } from 'next/navigation';
 import { Button, Card, CardTitle, EmptyState, FieldBox, KpiCard, ListItem, PageHeader, Pill, ProgressBar, Row, StatusPill, Table, daysBetween, formatDayMonth, formatMoney, formatQty, humanize, useToast, type Column } from '@mahisys/ui';
 import { ListCard } from '@/components/ListCard';
 import { downloadCsv, type Paged } from '@/lib/api';
-import { istToday, useAction, useApi, useLookup, addDaysStr } from '@/lib/hooks';
+import { can, istToday, useAction, useApi, useLookup, useMe, addDaysStr } from '@/lib/hooks';
 import type { DocRow, Task } from '@/lib/types';
+import { JobworkBill, NewChallan, RecordReceipt, pendingQty } from './forms';
 
 interface Challan extends DocRow { vendor_id: string; process: string; expected_return: string | null; goods_kind: 'inputs' | 'capital_goods'; rate_per_unit_paise: string; eway_bill_no: string | null; lines?: { id: string; item_id: string; qty_sent: string; qty_received: string; process_loss: string; scrap_returned: string; value_paise: string }[] }
 interface AtVendor { challan: string; vendor: string; process: string; item_id: string; qty_at_vendor: number; value_paise: string; days_out: number; expected_return: string | null }
@@ -29,6 +30,8 @@ export default function JobWorkPage() {
   const toast = useToast();
   const today = istToday();
   const [sel, setSel] = useState<string | null>(params.get('challan'));
+  const [modal, setModal] = useState<'new' | 'receipt' | 'bill' | null>(null);
+  const me = useMe();
   const vendors = useLookup('vendor');
   const items = useLookup('item');
   const all = useApi<Paged<Challan>>('/jobwork/challans', { pageSize: 500, sort: 'doc_date' });
@@ -78,6 +81,7 @@ export default function JobWorkPage() {
         actions={
           <>
             <Button onClick={() => downloadCsv('/jobwork/challans', { sort: 'doc_date' }, 'itc04-challans').catch((e: Error) => toast(e.message, 'bad'))}>ITC-04 data</Button>
+            {can(me.data, 'jobwork_challan', 'create') && <Button variant="primary" onClick={() => setModal('new')}>+ New challan</Button>}
           </>
         }
       />
@@ -111,13 +115,18 @@ export default function JobWorkPage() {
                 <ListItem key={t.id} title={t.title} subtitle={`${formatDayMonth(t.created_at)} · ${humanize(t.owner_role)}`} right={t.escalation_level > 0 ? <Pill tone="a">{`L${t.escalation_level}`}</Pill> : <StatusPill status={t.status} />} />
               ))}
               <div className="btns" style={{ marginTop: 12 }}>
-                {c.status === 'draft' && <Button variant="primary" onClick={() => send.mutate(c.id)}>Send challan</Button>}
-                {OPEN.includes(c.status) && c.status !== 'draft' && <Button onClick={() => close.mutate(c.id)}>Close challan</Button>}
+                {c.status === 'draft' && <Button variant="primary" disabled={send.isPending} onClick={() => send.mutate(c.id)}>Send challan</Button>}
+                {['sent', 'partially_received'].includes(c.status) && (c.lines ?? []).some((l) => pendingQty(l) > 0) && <Button variant="primary" onClick={() => setModal('receipt')}>Record material back</Button>}
+                {c.status !== 'draft' && (c.lines ?? []).some((l) => n2(l.qty_received) > 0) && can(me.data, 'vendor_bill', 'create') && <Button onClick={() => setModal('bill')}>Book job-work bill</Button>}
+                {['sent', 'partially_received', 'received'].includes(c.status) && <Button disabled={close.isPending} onClick={() => close.mutate(c.id)}>Close challan</Button>}
               </div>
             </>
           )}
         </Card>
       </Row>
+      {modal === 'new' && <NewChallan open onClose={() => setModal(null)} onCreated={setSel} />}
+      {modal === 'receipt' && c && <RecordReceipt challan={c} onClose={() => setModal(null)} />}
+      {modal === 'bill' && c && <JobworkBill challan={c} onClose={() => setModal(null)} />}
     </>
   );
 }

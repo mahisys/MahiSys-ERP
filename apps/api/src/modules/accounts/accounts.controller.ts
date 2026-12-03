@@ -102,6 +102,7 @@ export class AccountsController {
   @Post('vouchers/:id/reverse') @Permission('voucher', 'cancel')
   async reverse(@Param('id') id: string, @Body() body: any) {
     const b = parse(z.object({ doc_date: dateStr, reason: z.string().min(3) }), body);
+    await this.prisma.voucher.findFirstOrThrow({ where: { id, company_id: actor().companyId } });
     return this.prisma.tx(async (tx) => {
       const r = await this.posting.reverse(tx, id, d(b.doc_date), b.reason);
       await this.audit.record(tx, 'voucher', id, 'reverse', undefined, { reversal: r.id, reason: b.reason });
@@ -117,6 +118,7 @@ export class AccountsController {
   @Post('periods/:id/lock') @Permission('accounting_period', 'approve')
   async lock(@Param('id') id: string) {
     const a = actor();
+    await this.prisma.accounting_period.findFirstOrThrow({ where: { id, company_id: a.companyId } });
     return this.prisma.tx(async (tx) => {
       const p = await tx.accounting_period.update({ where: { id }, data: { locked: true, locked_by: a.userId, locked_at: new Date() } });
       await this.audit.record(tx, 'accounting_period', id, 'lock', undefined, p);
@@ -141,9 +143,9 @@ export class AccountsController {
   }
 
   @Post('banks/:id/match') @Permission('voucher', 'edit')
-  match(@Body() body: unknown) {
+  match(@Param('id') id: string, @Body() body: unknown) {
     const b = parse(z.object({ statement_line_id: uuid, voucher_line_id: uuid }), body);
-    return this.reco.match(b.statement_line_id, b.voucher_line_id);
+    return this.reco.match(actor().companyId, id, b.statement_line_id, b.voucher_line_id);
   }
 
   @Get('banks/:id/brs') @Permission('voucher', 'view')

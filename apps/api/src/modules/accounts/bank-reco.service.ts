@@ -59,9 +59,13 @@ export class BankRecoService {
     return n;
   }
 
-  async match(statementLineId: string, voucherLineId: string) {
-    const s = await this.prisma.bank_statement_line.findUniqueOrThrow({ where: { id: statementLineId } });
-    const v = await this.prisma.voucher_line.findUniqueOrThrow({ where: { id: voucherLineId } });
+  async match(companyId: string, bankAccountId: string, statementLineId: string, voucherLineId: string) {
+    const bank = await this.prisma.bank_account.findFirstOrThrow({ where: { id: bankAccountId, company_id: companyId } });
+    const s = await this.prisma.bank_statement_line.findFirstOrThrow({ where: { id: statementLineId, bank_account_id: bank.id } });
+    const v = await this.prisma.voucher_line.findFirstOrThrow({ where: { id: voucherLineId, company_id: companyId } });
+    if (v.account_id !== bank.ledger_account_id) fail('wrong_account', 'That voucher line is not on this bank account');
+    if (s.matched_voucher_line_id) fail('already_matched', 'This statement line is already matched');
+    if (await this.prisma.bank_statement_line.findFirst({ where: { bank_account_id: bank.id, matched_voucher_line_id: v.id } })) fail('already_matched', 'That voucher line is already matched to another statement line');
     const amountOk = s.debit_paise > 0n ? v.credit_paise === s.debit_paise : v.debit_paise === s.credit_paise;
     if (!amountOk) fail('amount_mismatch', 'Statement amount and voucher amount differ');
     return this.prisma.bank_statement_line.update({ where: { id: s.id }, data: { matched_voucher_line_id: v.id } });
@@ -79,8 +83,8 @@ export class BankRecoService {
     const notInBooks = stmt.filter((s) => !s.matched_voucher_line_id);
     return {
       as_of: asOf, balance_per_books_paise: books, balance_per_bank_paise: perBank,
-      unpresented: notInBank.map((l) => ({ voucher: l.voucher.doc_no, date: l.doc_date, amount_paise: l.debit_paise - l.credit_paise, narration: l.voucher.narration })),
-      not_in_books: notInBooks.map((s) => ({ date: s.txn_date, description: s.description, amount_paise: s.credit_paise - s.debit_paise })),
+      unpresented: notInBank.map((l) => ({ id: l.id, voucher: l.voucher.doc_no, date: l.doc_date, amount_paise: l.debit_paise - l.credit_paise, narration: l.voucher.narration })),
+      not_in_books: notInBooks.map((s) => ({ id: s.id, date: s.txn_date, description: s.description, amount_paise: s.credit_paise - s.debit_paise })),
       reconciles: books - notInBank.reduce((s, l) => s + l.debit_paise - l.credit_paise, 0n) === perBank - notInBooks.reduce((s, x) => s + x.credit_paise - x.debit_paise, 0n),
     };
   }
