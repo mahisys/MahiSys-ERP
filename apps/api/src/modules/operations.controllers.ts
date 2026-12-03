@@ -399,6 +399,13 @@ export class SalesController {
     return docList('enquiry', [...DOC_SORT, 'customer_id'], ['doc_no']).call(this, q, res);
   }
 
+  @Get('enquiries/:id') @Permission('enquiry', 'view')
+  async enquiryGet(@Param('id') id: string) {
+    const e = await this.prisma.enquiry.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
+    const quotations = await this.prisma.quotation.findMany({ where: { enquiry_id: id }, orderBy: { created_at: 'desc' } });
+    return { ...e, quotations };
+  }
+
   @Post('cost-sheets') @Permission('cost_sheet', 'create')
   costSheet(@Body() body: unknown) {
     const b = parse(z.object({ item_id: uuid, enquiry_line_id: uuid.optional(), customer_id: uuid.optional(), quantity: z.coerce.number().positive(), overrides: z.any().optional() }), body);
@@ -433,6 +440,12 @@ export class SalesController {
   cpo(@Body() body: unknown) {
     const b = parse(z.object({ customer_id: uuid, quotation_id: uuid.optional(), po_no: z.string(), po_date: dateStr, payment_terms: z.string().optional(), lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), rate_paise: paise, gst_percent: z.coerce.number(), delivery_date: dateStr })).min(1) }), body);
     return this.prisma.tx((tx) => this.sales.capturePo(tx, actor().companyId, b));
+  }
+
+  @Get('customer-pos') @Permission('sales_order', 'view')
+  customerPos(@Query() q: any) {
+    const b = parse(z.object({ quotation_id: uuid.optional() }), q ?? {});
+    return this.prisma.customer_po.findMany({ where: { company_id: actor().companyId, ...(b.quotation_id ? { quotation_id: b.quotation_id } : {}) }, orderBy: { created_at: 'desc' }, take: 50 });
   }
 
   @Post('customer-pos/:id/order') @Permission('sales_order', 'create')

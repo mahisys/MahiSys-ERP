@@ -1,9 +1,13 @@
 'use client';
 import { useState } from 'react';
-import { useParams } from 'next/navigation';
-import { Button, Card, CardTitle, DocHeader, EmptyState, FieldBox, ListItem, Pill, Row, StatusPill, Table, Tabs, daysBetween, formatDate, formatDayMonth, formatMoney, formatQty, humanize } from '@mahisys/ui';
+import { useParams, useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { rupeesToPaise } from '@mahisys/domain';
+import { Field } from '@/components/Field';
+import { post } from '@/lib/api';
+import { Button, Card, CardTitle, DocHeader, EmptyState, FieldBox, ListItem, Modal, Pill, Row, StatusPill, Table, Tabs, daysBetween, formatDate, formatDayMonth, formatMoney, formatQty, humanize, useToast } from '@mahisys/ui';
 import type { Paged } from '@/lib/api';
-import { useAction, useApi, useLookup } from '@/lib/hooks';
+import { can, istToday, useAction, useApi, useLookup, useMe } from '@/lib/hooks';
 import type { CostSheet, Quotation } from '@/lib/types';
 
 type Tab = 'cost' | 'terms' | 'revisions' | 'history';
@@ -53,9 +57,109 @@ function CostSheetCard({ cs, q }: { cs: CostSheet; q: Quotation }) {
   );
 }
 
+
+interface CustomerPo { id: string; po_no: string; po_date: string; status: string; comparison: { itemCode: string; field: string; message: string }[] }
+
+const rupees = (p: string) => (Number(BigInt(p)) / 100).toFixed(2);
+
+/** Customer PO against this quotation, compared line by line; a match becomes the sales order at once. */
+function RecordPo({ q, open, onClose, existing }: { q: Quotation; open: boolean; onClose: () => void; existing?: CustomerPo }) {
+  const items = useLookup('item');
+  const router = useRouter();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const me = useMe();
+  const [po, setPo] = useState<CustomerPo | undefined>(existing);
+  const [f, setF] = useState({ po_no: '', po_date: istToday(), terms: q.payment_terms ?? '' });
+  const [lines, setLines] = useState(q.lines.map((l) => ({ item_id: l.item_id, qty: String(Number(l.qty)), rate: rupees(l.rate_paise), gst: String(Number(l.gst_percent)), delivery: l.delivery_date.slice(0, 10) })));
+  const [busy, setBusy] = useState(false);
+  const refresh = () => qc.invalidateQueries({ predicate: (x) => typeof x.queryKey[0] === 'string' && (x.queryKey[0] as string).startsWith('/sales') });
+
+  async function makeOrder(poId: string, override = false) {
+    const so = await post<{ id: string; doc_no: string; status: string }>(`/sales/customer-pos/${poId}/order`, { plant_id: q.plant_id, override_mismatch: override });
+    refresh();
+    toast(so.status === 'credit_hold' ? `Sales order ${so.doc_no} made, but it is on credit hold until Accounts approves.` : `Sales order ${so.doc_no} accepted.`, so.status === 'credit_hold' ? 'info' : 'ok');
+    onClose();
+    router.push(`/sales/orders/${so.id}`);
+  }
+
+  async function save() {
+    setBusy(true);
+    try {
+      const row = await post<CustomerPo>('/sales/customer-pos', {
+        customer_id: q.customer_id,
+        quotation_id: q.id,
+        po_no: f.po_no.trim(),
+        po_date: f.po_date,
+        payment_terms: f.terms || undefined,
+        lines: lines.map((l) => ({ item_id: l.item_id, qty: Number(l.qty), rate_paise: rupeesToPaise(l.rate.replace(/,/g, '').trim()).toString(), gst_percent: Number(l.gst), delivery_date: l.delivery })),
+      });
+      if (row.status === 'matched') await makeOrder(row.id);
+      else {
+        setPo(row);
+        refresh();
+      }
+    } catch (err) {
+      toast((err as Error).message, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function override() {
+    setBusy(true);
+    try {
+      await makeOrder(po!.id, true);
+    } catch (err) {
+      toast((err as Error).message, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const named = (msg: string) => q.lines.reduce((m, l) => m.split(l.item_id).join(items.code(l.item_id)), msg);
+  if (po && po.status === 'mismatch') {
+    const approver = can(me.data, 'sales_order', 'approve');
+    return (
+      <Modal open={open} title={`Customer PO ${po.po_no} · differs from the quotation`} onClose={onClose} actions={<Button variant="primary" disabled={!approver || busy} onClick={override}>{busy ? 'Saving…' : 'Accept the PO and make the order'}</Button>}>
+        <div className="note pa" style={{ marginBottom: 10 }}>The PO does not match the quotation. Sales has a task to sort it out with the customer.</div>
+        {po.comparison.map((c, i) => <ListItem key={i} title={named(c.message)} subtitle={humanize(c.field)} />)}
+        {!approver && <div className="note" style={{ marginTop: 10 }}>Only someone who can approve sales orders (owner or sales head) can accept a PO that differs.</div>}
+      </Modal>
+    );
+  }
+  let ok = !!f.po_no.trim() && !!f.po_date;
+  for (const l of lines) {
+    try { if (!(Number(l.qty) > 0) || rupeesToPaise(l.rate.replace(/,/g, '').trim()) <= 0n || !l.delivery) ok = false; } catch { ok = false; }
+  }
+  return (
+    <Modal open={open} title={`Record customer PO · ${q.doc_no}`} onClose={onClose} actions={<Button variant="primary" disabled={!ok || busy} onClick={save}>{busy ? 'Saving…' : 'Save PO and make sales order'}</Button>}>
+      <div className="note" style={{ marginBottom: 10 }}>Filled in from the quotation. Change anything that is different on the customer&apos;s PO; differences are flagged before the order is made.</div>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <Field label="Customer PO no." id="po-no"><input id="po-no" className="inp" value={f.po_no} onChange={(e) => setF({ ...f, po_no: e.target.value })} /></Field>
+        <Field label="PO date" id="po-d"><input id="po-d" className="inp" type="date" value={f.po_date} onChange={(e) => setF({ ...f, po_date: e.target.value })} /></Field>
+        <Field label="Payment terms" id="po-t"><input id="po-t" className="inp" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} /></Field>
+      </div>
+      {lines.map((l, i) => (
+        <div key={i} style={{ marginTop: 10 }}>
+          <b>{items.code(l.item_id)} · {items.name(l.item_id)}</b>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <Field label="Qty" id={`pq-${i}`}><input id={`pq-${i}`} className="inp" inputMode="decimal" value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} /></Field>
+            <Field label="Rate ₹" id={`pr-${i}`}><input id={`pr-${i}`} className="inp" inputMode="decimal" value={l.rate} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)))} /></Field>
+            <Field label="GST %" id={`pg-${i}`}><input id={`pg-${i}`} className="inp" inputMode="decimal" value={l.gst} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, gst: e.target.value } : x)))} /></Field>
+            <Field label="Delivery" id={`pd-${i}`}><input id={`pd-${i}`} className="inp" type="date" value={l.delivery} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, delivery: e.target.value } : x)))} /></Field>
+          </div>
+        </div>
+      ))}
+    </Modal>
+  );
+}
+
 export default function QuotationPage() {
   const { id } = useParams<{ id: string }>();
   const [tab, setTab] = useState<Tab>('cost');
+  const [poOpen, setPoOpen] = useState(false);
+  const pos = useApi<CustomerPo[]>('/sales/customer-pos', { quotation_id: id });
   const q = useApi<Quotation>(`/sales/quotations/${id}`);
   const customers = useLookup('customer');
   const items = useLookup('item');
@@ -71,6 +175,7 @@ export default function QuotationPage() {
   const floor = cs?.input.marginFloorPercent;
   const item = first ? items.map.get(first.item_id) : undefined;
   const lead = Number(item?.lead_time_days ?? 0);
+  const openPo = (pos.data ?? []).find((p) => p.status === 'mismatch');
 
   return (
     <>
@@ -83,15 +188,23 @@ export default function QuotationPage() {
             <StatusPill status={d.status} />
             {marginPct !== null && <Pill tone={cs!.result.marginBelowFloor ? 'r' : 'g'}>{`Margin ${marginPct}% · ${cs!.result.marginBelowFloor ? 'below floor' : 'above floor'}`}</Pill>}
             {d.status === 'draft' && <Pill tone="a">Not sent yet</Pill>}
+            {d.status === 'held' && <Pill tone="a">Waiting for owner approval (Dashboard → Approvals)</Pill>}
+            {openPo && <Pill tone="r">{`Customer PO ${openPo.po_no} differs`}</Pill>}
             {d.sent_at && <Pill tone="c">{`Sent ${formatDayMonth(d.sent_at)}`}</Pill>}
           </>
         }
         actions={
           <>
             <Button onClick={() => window.print()}>Print PDF</Button>
-            <Button variant="primary" disabled={d.status !== 'draft' || send.isPending} onClick={() => send.mutate()}>
-              Send to customer
-            </Button>
+            {d.status === 'sent' ? (
+              <Button variant="primary" onClick={() => setPoOpen(true)}>
+                {openPo ? 'Review customer PO' : 'Record customer PO'}
+              </Button>
+            ) : (
+              <Button variant="primary" disabled={d.status !== 'draft' || send.isPending} onClick={() => send.mutate()}>
+                Send to customer
+              </Button>
+            )}
           </>
         }
       />
@@ -142,6 +255,7 @@ export default function QuotationPage() {
           {floor !== undefined && <ListItem title="Margin floor" subtitle="Below this the quote goes to the Owner" right={<b>{floor}%</b>} />}
         </Card>
       </Row>
+      {poOpen && <RecordPo q={d} open={poOpen} onClose={() => setPoOpen(false)} existing={openPo} />}
     </>
   );
 }

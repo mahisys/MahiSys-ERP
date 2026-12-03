@@ -202,7 +202,10 @@ export class SalesService implements OnModuleInit {
       include: { lines: true },
     });
     await tx.customer_po.update({ where: { id: cpo.id }, data: { status: 'accepted' } });
-    if (cpo.quotation_id) await tx.quotation.update({ where: { id: cpo.quotation_id }, data: { status: 'won' } });
+    if (cpo.quotation_id) {
+      const q = await tx.quotation.update({ where: { id: cpo.quotation_id }, data: { status: 'won' } });
+      if (q.enquiry_id) await tx.enquiry.update({ where: { id: q.enquiry_id }, data: { status: 'won' } });
+    }
     await this.audit.record(tx, 'sales_order', so.id, 'create', undefined, so);
     return this.accept(tx, so.id);
   }

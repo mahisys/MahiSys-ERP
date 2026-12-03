@@ -115,7 +115,7 @@ export default function SalesPage() {
       <Row style={{ flex: 1 }}>
         {tab === 'orders' && <ListCard<SalesOrder> title="Sales orders" path="/sales/orders" exportName="sales-orders" defaultSort="-doc_date" columns={soCols} searchPlaceholder="Search order no." onRowClick={(r) => router.push(`/sales/orders/${r.id}`)} />}
         {tab === 'quotations' && <ListCard<Quotation> title="Quotations" path="/sales/quotations" exportName="quotations" defaultSort="-doc_date" columns={qCols} searchPlaceholder="Search quotation no." onRowClick={(r) => router.push(`/sales/quotations/${r.id}`)} />}
-        {tab === 'enquiries' && <ListCard<Enquiry> title="Enquiry register" path="/sales/enquiries" exportName="enquiries" defaultSort="-doc_date" columns={eCols} searchPlaceholder="Search enquiry no." />}
+        {tab === 'enquiries' && <ListCard<Enquiry> title="Enquiry register" path="/sales/enquiries" exportName="enquiries" defaultSort="-doc_date" columns={eCols} searchPlaceholder="Search enquiry no." onRowClick={(r) => router.push(`/sales/enquiries/${r.id}`)} />}
         <Card flex={2}>
           <CardTitle>Enquiry pipeline</CardTitle>
           <div style={{ display: 'flex', gap: 10 }}>
