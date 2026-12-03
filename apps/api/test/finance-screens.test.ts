@@ -98,4 +98,19 @@ describe('finance screens', () => {
     expect((await c.as('sales').put(`/compliance/calendar/${item.id}/done`, {})).status).toBe(403);
     expect(ok(await c.as('accountant').put(`/compliance/calendar/${item.id}/done`, {})).status).toBe('done');
   });
+
+  it('adds bank accounts: the first takes the ready-made ledger, the next gets its own', async () => {
+    const before = ok(await c.as('accounts_head').get('/accounts/banks'));
+    const b1 = ok(await c.as('accounts_head').post('/accounts/banks', { bank_name: 'Axis Bank', account_no: '917020012345678', ifsc: 'utib0000123' }));
+    expect(b1.account_no_masked).toBe('XXXXXX5678');
+    expect(b1.ifsc).toBe('UTIB0000123');
+    const b2 = ok(await c.as('accounts_head').post('/accounts/banks', { bank_name: 'ICICI Bank', account_no: '000405001234', ifsc: 'ICIC0000004' }));
+    expect(b2.ledger_account_id).not.toBe(b1.ledger_account_id);
+    expect(ok(await c.as('accounts_head').get('/accounts/banks')).length).toBe(before.length + 2);
+    const ledger = await c.prisma.ledger_account.findUniqueOrThrow({ where: { id: b2.ledger_account_id } });
+    expect(ledger.is_bank).toBe(true);
+    expect((await c.as('accounts_head').post('/accounts/banks', { bank_name: 'ICICI Bank', account_no: '000405001234', ifsc: 'ICIC0000004' })).status).toBe(422);
+    expect((await c.as('accounts_head').post('/accounts/banks', { bank_name: 'X Bank', account_no: '1234567', ifsc: 'bad' })).status).toBe(400);
+    expect((await c.as('sales').post('/accounts/banks', { bank_name: 'Axis Bank', account_no: '917020099999', ifsc: 'UTIB0000123' })).status).toBe(403);
+  });
 });

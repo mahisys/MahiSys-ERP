@@ -9,6 +9,7 @@ import { entityHref, entityTag } from '@/lib/links';
 import type { DashboardData, HomeLists } from '@/lib/types';
 import { TaskLists } from '@/components/TaskLists';
 import { ComplianceCalendar } from '@/components/ComplianceCalendar';
+import { SetupChecklist } from '@/components/SetupChecklist';
 
 function greeting(now: Date) {
   const h = new Date(now.getTime() + 330 * 60_000).getUTCHours();
@@ -210,6 +211,7 @@ export default function HomePage() {
   if (me.isLoading) return <EmptyState title="Loading…" />;
   return (
     <>
+      {isOwner && <SetupChecklist />}
       {isOwner ? (
         <OwnerDashboard />
       ) : (

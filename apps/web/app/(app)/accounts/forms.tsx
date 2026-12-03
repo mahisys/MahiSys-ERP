@@ -27,6 +27,29 @@ const big = (v: string | number | bigint | null | undefined) => BigInt(v ?? 0);
 /** 12345n → "123.45" (for pre-filling an amount box). */
 export const rupeeText = (p: bigint) => `${p / 100n}.${(p % 100n).toString().padStart(2, '0')}`;
 
+/* ───────── New bank account ───────── */
+export function NewBankAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const empty = { bank_name: '', account_no: '', ifsc: '' };
+  const [f, setF] = useState(empty);
+  const ifscOk = /^[A-Za-z]{4}0[A-Za-z0-9]{6}$/.test(f.ifsc.trim());
+  const save = useAction<void>(() => '/accounts/banks', {
+    body: () => ({ bank_name: f.bank_name.trim(), account_no: f.account_no.trim(), ifsc: f.ifsc.trim().toUpperCase() }),
+    invalidate: ['/accounts'],
+    success: 'Bank account added. You can now record receipts and payments against it.',
+  });
+  return (
+    <Modal open={open} title="Add a bank account" onClose={onClose} actions={<Button variant="primary" disabled={f.bank_name.trim().length < 2 || f.account_no.trim().length < 4 || !ifscOk || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => { setF(empty); onClose(); } })}>Save bank account</Button>}>
+      <Field label="Bank name" id="ba-n"><input id="ba-n" className="inp" value={f.bank_name} onChange={(e) => setF({ ...f, bank_name: e.target.value })} placeholder="HDFC Bank" /></Field>
+      <div style={grid}>
+        <Field label="Account number" id="ba-a"><input id="ba-a" className="inp" inputMode="numeric" value={f.account_no} onChange={(e) => setF({ ...f, account_no: e.target.value })} /></Field>
+        <Field label="IFSC" id="ba-i"><input id="ba-i" className="inp" value={f.ifsc} onChange={(e) => setF({ ...f, ifsc: e.target.value })} placeholder="HDFC0001234" /></Field>
+      </div>
+      {f.ifsc && !ifscOk && <div className="note pr">IFSC is 11 characters: 4 letters, a zero, then 6 letters or digits.</div>}
+      <div className="note pb">Only the last four digits of the account number are kept.</div>
+    </Modal>
+  );
+}
+
 /* ───────── New ledger account ───────── */
 export function NewLedgerAccount({ open, onClose }: { open: boolean; onClose: () => void }) {
   const chart = useApi<ChartData>('/accounts/chart');

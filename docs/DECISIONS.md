@@ -132,3 +132,11 @@ Domain package (`packages/domain`, each marked in code): see the list in `packag
 | @google-cloud/storage | integrations | Cloud Storage adapter for files on Google Cloud (Cloud Run has no persistent disk). |
 | nodemailer | integrations | Email over SMTP for the email channel (any provider). |
 | qrcode-generator | api | Draws the signed e-invoice QR as an inline SVG on the PDF (same library as the web app; no native dependencies). |
+
+## First-day usability (N)
+
+- **N1. Bank accounts are added in the app.** A new company had no bank account record, so receipts and vendor payments could not be recorded. `POST /accounts/banks` (button "+ Bank account" on Accounts) takes bank name, account number and IFSC. The first one takes over the ready-made "Bank Account (Current)" ledger; later ones get their own ledger. Only the last four digits of the number are stored. The demo's "HDFC" ledger name is now generic.
+- **N2. Issue to a department.** `POST /stores/issues` accepts `department` + `plant_id` instead of `work_order_id`. There is no work order to absorb the cost, so it posts as a negative stock adjustment (expense to the Stock Adjustment account). ASSUMPTION: a dedicated "stores consumed" account may suit a chartered accountant better; it can be added as a new account key later.
+- **N3. Lot-wise stock.** A transfer with no lot chosen now moves lots oldest-first (as issues already did) instead of taking stock from "no lot", which drove the no-lot balance negative. Cycle counts are scheduled per lot, so a shortfall adjusts only that lot.
+- **N4. Get-started checklist** on the owner's dashboard: customers, vendors, items, work centres and machines, BOM and routing, opening stock, bank account, team. It ticks itself and can be hidden.
+- Item category: not added to the item form. Inventory accounts follow the item type, so a category is optional and a first-day user does not need it.

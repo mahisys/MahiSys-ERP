@@ -6,7 +6,7 @@ import { Button, Card, CardTitle, DocHeader, EmptyState, Pill, Row, StatusPill, 
 import { can, useAction, useApi, useLookup, useMe } from '@/lib/hooks';
 import { n, round4 } from '../../../purchase/shared';
 
-interface CountLine { id: string; item_id: string; item_code?: string | null; item_name?: string | null; book_qty: string; counted_qty: string | null }
+interface CountLine { id: string; item_id: string; item_code?: string | null; item_name?: string | null; book_qty: string; counted_qty: string | null; lot_no?: string | null; heat_no?: string | null }
 interface Count { id: string; doc_no: string; doc_date: string; warehouse_id: string; status: string; lines: CountLine[] }
 
 export default function CycleCountPage() {
@@ -62,7 +62,7 @@ export default function CycleCountPage() {
             rowKey={(l) => l.id}
             rows={d.lines}
             columns={[
-              { key: 'i', header: 'Item', render: (l) => <div style={{ minWidth: 150 }}><b>{l.item_code}</b><small style={{ display: 'block', color: '#6B7499' }}>{l.item_name}</small></div> },
+              { key: 'i', header: 'Item', render: (l) => <div style={{ minWidth: 150 }}><b>{l.item_code}</b><small style={{ display: 'block', color: '#6B7499' }}>{l.item_name}{l.lot_no ? ` · lot ${l.lot_no}${l.heat_no ? ` / heat ${l.heat_no}` : ''}` : ''}</small></div> },
               ...(entering
                 ? [{
                     key: 'c', header: 'Counted', num: true,

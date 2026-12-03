@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { actor } from '../../common/context';
 import { d } from '../../common/util';
+import { fail } from '../../common/errors';
 import { z, parse, dateStr, uuid, paise } from '../../common/zod';
 import { Permission } from '../platform/guards';
 import { ReportsService } from './reports.service';
@@ -134,6 +135,31 @@ export class AccountsController {
   @Get('banks') @Permission('voucher', 'view')
   banks() {
     return this.prisma.bank_account.findMany({ where: { company_id: actor().companyId } });
+  }
+
+  /**
+   * Add a bank account. The first one takes over the ready-made "Bank Account (Current)" ledger;
+   * later ones get a ledger of their own. The full account number is never stored, only the last four digits.
+   */
+  @Post('banks') @Permission('ledger_account', 'create')
+  async addBank(@Body() body: unknown) {
+    const a = actor();
+    const b = parse(z.object({ bank_name: z.string().trim().min(2), account_no: z.string().trim().min(4).max(30), ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'IFSC must be 11 characters, like HDFC0001234') }), body);
+    const masked = `XXXXXX${b.account_no.replace(/\s/g, '').slice(-4)}`;
+    return this.prisma.tx(async (tx) => {
+      const used = (await tx.bank_account.findMany({ where: { company_id: a.companyId }, select: { ledger_account_id: true } })).map((x) => x.ledger_account_id);
+      if ((await tx.bank_account.count({ where: { company_id: a.companyId, bank_name: b.bank_name, account_no_masked: masked } })) > 0) fail('bank_exists', 'That bank account is already added');
+      let ledger = await tx.ledger_account.findFirst({ where: { company_id: a.companyId, key: 'bank', is_bank: true, id: { notIn: used } } });
+      if (ledger) ledger = await tx.ledger_account.update({ where: { id: ledger.id }, data: { name: `${b.bank_name} ${masked.slice(-4)}` } });
+      else {
+        const group = await tx.account_group.findFirstOrThrow({ where: { company_id: a.companyId, code: 'A-BANK' } });
+        const n = await tx.ledger_account.count({ where: { company_id: a.companyId, group_id: group.id } });
+        ledger = await tx.ledger_account.create({ data: { company_id: a.companyId, code: `13${String(n + 1).padStart(2, '0')}`, name: `${b.bank_name} ${masked.slice(-4)}`, group_id: group.id, is_bank: true } });
+      }
+      const row = await tx.bank_account.create({ data: { company_id: a.companyId, ledger_account_id: ledger.id, bank_name: b.bank_name, account_no_masked: masked, ifsc: b.ifsc } });
+      await this.audit.record(tx, 'bank_account', row.id, 'create', undefined, row);
+      return row;
+    });
   }
 
   @Post('banks/:id/statement') @Permission('voucher', 'create')

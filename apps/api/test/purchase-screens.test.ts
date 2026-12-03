@@ -84,4 +84,40 @@ describe('purchase and stores screens', () => {
     const issues = ok(await c.as('storekeeper').get('/stores/issues'));
     expect(Array.isArray(issues.data)).toBe(true);
   });
+
+  async function receive(qty: number) {
+    const s = c.seed;
+    const po = ok(await c.as('purchase').post('/purchase/orders', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, lines: [{ item_id: s.items['STUD-M16'], qty, rate_paise: '1800', due_date: '2026-12-10' }] }));
+    await approveAll(po.id);
+    return ok(await c.as('storekeeper').post('/stores/grns', { plant_id: s.plantId, vendor_id: s.vendors.HALVORA, doc_date: today, lines: [{ po_line_id: po.lines[0].id, item_id: s.items['STUD-M16'], received_qty: qty }] }));
+  }
+  const noLotBalance = async (itemId: string) => {
+    const r: Array<{ q: string }> = await c.prisma.$queryRaw`SELECT COALESCE(SUM(qty_in)-SUM(qty_out),0) AS q FROM stock_ledger_entry WHERE item_id = ${itemId}::uuid AND lot_id IS NULL`;
+    return Number(r[0].q);
+  };
+
+  it('a transfer with no lot chosen moves real lots, never "no lot" stock; counts are per lot', async () => {
+    const s = c.seed;
+    await receive(40);
+    ok(await c.as('storekeeper').post('/stores/transfers', { from_warehouse_id: s.warehouses.STORES, to_warehouse_id: s.warehouses.WIP, item_id: s.items['STUD-M16'], qty: 5, doc_date: today }));
+    expect(await noLotBalance(s.items['STUD-M16'])).toBe(0);
+    const cc = ok(await c.as('stores_head').post('/stores/cycle-counts', { warehouse_id: s.warehouses.STORES, doc_date: today, item_ids: [s.items['STUD-M16']] }));
+    expect(cc.lines.length).toBeGreaterThan(0);
+    expect(cc.lines.every((l: any) => l.lot_id)).toBe(true);
+    ok(await c.as('stores_head').post(`/stores/cycle-counts/${cc.id}/count`, { counts: cc.lines.map((l: any, i: number) => ({ line_id: l.id, counted_qty: Number(l.book_qty) - (i === 0 ? 1 : 0) })) }));
+    ok(await c.as('stores_head').post(`/stores/cycle-counts/${cc.id}/approve`));
+    expect(await noLotBalance(s.items['STUD-M16'])).toBe(0);
+    expect(ok(await c.as('stores_head').get(`/stores/cycle-counts/${cc.id}`)).lines[0].lot_no).toBeTruthy();
+  });
+
+  it('issues consumables to a department and books the cost as expense', async () => {
+    const s = c.seed;
+    await receive(10);
+    const before = await c.prisma.voucher.count();
+    const iss = ok(await c.as('stores_head').post('/stores/issues', { department: 'Tool room', plant_id: s.plantId, doc_date: today, lines: [{ item_id: s.items['STUD-M16'], qty: 1 }] }));
+    expect(iss.department).toBe('Tool room');
+    expect(iss.work_order_id).toBeNull();
+    expect(await c.prisma.voucher.count()).toBeGreaterThan(before);
+    expect((await c.as('stores_head').post('/stores/issues', { doc_date: today, lines: [{ item_id: s.items['STUD-M16'], qty: 1 }] })).status).toBe(422);
+  });
 });

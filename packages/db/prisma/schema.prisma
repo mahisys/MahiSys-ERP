@@ -1114,6 +1114,8 @@ model material_issue {
   doc_no        String
   doc_date      DateTime @db.Date
   work_order_id String?  @db.Uuid
+  /// Set instead of work_order_id when consumables or spares go to a department.
+  department    String?
   warehouse_id  String   @db.Uuid
   status        String   @default("issued")
   created_at    DateTime @default(now())

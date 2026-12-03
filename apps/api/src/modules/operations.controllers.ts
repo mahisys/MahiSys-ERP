@@ -98,7 +98,7 @@ export class StoresController {
 
   @Post('issues') @Permission('material_issue', 'create')
   issue(@Body() body: unknown) {
-    const b = parse(z.object({ work_order_id: uuid, warehouse_id: uuid.optional(), doc_date: dateStr, lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), lot_id: uuid.optional() })).min(1) }), body);
+    const b = parse(z.object({ work_order_id: uuid.optional(), department: z.string().max(80).optional(), plant_id: uuid.optional(), warehouse_id: uuid.optional(), doc_date: dateStr, lines: z.array(z.object({ item_id: uuid, qty: z.coerce.number().positive(), lot_id: uuid.optional() })).min(1) }), body);
     return this.prisma.tx((tx) => this.stores.issueToWorkOrder(tx, actor().companyId, b));
   }
 
@@ -133,7 +133,8 @@ export class StoresController {
   @Get('cycle-counts/:id') @Permission('cycle_count', 'view')
   async countGet(@Param('id') id: string) {
     const cc = await this.prisma.cycle_count.findFirstOrThrow({ where: { id, company_id: actor().companyId }, include: { lines: true } });
-    return { ...cc, lines: await withNames(this.prisma, cc.lines) };
+    const lots = await this.prisma.lot.findMany({ where: { id: { in: cc.lines.map((l) => l.lot_id).filter(Boolean) as string[] } } });
+    return { ...cc, lines: (await withNames(this.prisma, cc.lines)).map((l: any) => ({ ...l, lot_no: lots.find((x) => x.id === l.lot_id)?.lot_no ?? null, heat_no: lots.find((x) => x.id === l.lot_id)?.heat_no ?? null })) };
   }
 
   @Get('issues') @Permission('material_issue', 'view')

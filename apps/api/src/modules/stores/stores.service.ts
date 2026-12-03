@@ -103,13 +103,20 @@ export class StoresService {
    * Issue material against a work order, lot by lot (FIFO/FEFO suggestion when no lot given).
    * Held or rejected lots cannot be issued. Posts material_issued: Dr WIP / Cr Inventory.
    */
-  async issueToWorkOrder(tx: Tx, companyId: string, p: { work_order_id: string; warehouse_id?: string; doc_date: string; lines: Array<{ item_id: string; qty: number; lot_id?: string }> }) {
-    const wo = await tx.work_order.findUniqueOrThrow({ where: { id: p.work_order_id }, include: { materials: true } });
-    if (!['released', 'in_progress'].includes(wo.status)) fail('wo_state', `Work order ${wo.doc_no} is ${wo.status}; release it first`);
+  /**
+   * Issue material to a work order (cost goes to its WIP) or, with `department`, to a department
+   * for consumables and spares (cost goes straight to expense through the stock-adjustment account).
+   */
+  async issueToWorkOrder(tx: Tx, companyId: string, p: { work_order_id?: string; department?: string; plant_id?: string; warehouse_id?: string; doc_date: string; lines: Array<{ item_id: string; qty: number; lot_id?: string }> }) {
+    const wo = p.work_order_id ? await tx.work_order.findUniqueOrThrow({ where: { id: p.work_order_id }, include: { materials: true } }) : null;
+    if (wo && !['released', 'in_progress'].includes(wo.status)) fail('wo_state', `Work order ${wo.doc_no} is ${wo.status}; release it first`);
+    if (!wo && !(p.department?.trim() && p.plant_id)) fail('issue_target', 'Choose a work order, or a department and plant');
+    const plantId = wo ? wo.plant_id : p.plant_id!;
+    const target = wo ? wo.doc_no : p.department!.trim();
     const docDate = d(p.doc_date);
-    const wh = p.warehouse_id ? await tx.warehouse.findUniqueOrThrow({ where: { id: p.warehouse_id } }) : await this.warehouseOfKind(tx, wo.plant_id, 'stores');
-    const docNo = await this.series.next(tx, companyId, 'material_issue', wo.plant_id, docDate);
-    const issue = await tx.material_issue.create({ data: { company_id: companyId, plant_id: wo.plant_id, doc_no: docNo, doc_date: docDate, work_order_id: wo.id, warehouse_id: wh.id, created_by: actorId() } });
+    const wh = p.warehouse_id ? await tx.warehouse.findUniqueOrThrow({ where: { id: p.warehouse_id } }) : await this.warehouseOfKind(tx, plantId, 'stores');
+    const docNo = await this.series.next(tx, companyId, 'material_issue', plantId, docDate);
+    const issue = await tx.material_issue.create({ data: { company_id: companyId, plant_id: plantId, doc_no: docNo, doc_date: docDate, work_order_id: wo?.id ?? null, department: wo ? null : target, warehouse_id: wh.id, created_by: actorId() } });
     let total = 0n;
     for (const l of p.lines) {
       const item = await tx.item.findUniqueOrThrow({ where: { id: l.item_id } });
@@ -129,16 +136,20 @@ export class StoresService {
         const sle = await this.stock.issue(tx, { companyId, docDate, refType: 'material_issue', refId: issue.id, itemId: item.id, warehouseId: wh.id, lotId: pl.lotId, qty: pl.qty });
         await tx.material_issue_line.create({ data: { issue_id: issue.id, item_id: item.id, lot_id: pl.lotId, qty: dec(pl.qty), value_paise: sle.value_out_paise } });
         total += sle.value_out_paise;
-        await this.posting.post(tx, { companyId, plantId: wo.plant_id, docDate, idempotencySuffix: String(sle.id), narration: `Issue ${docNo} to ${wo.doc_no}`, event: { type: 'material_issued', sourceType: 'material_issue', sourceId: issue.id, valuePaise: sle.value_out_paise, inventoryKey: invKey(item.type) } });
+        const narration = `Issue ${docNo} to ${target}`;
+        if (wo) await this.posting.post(tx, { companyId, plantId, docDate, idempotencySuffix: String(sle.id), narration, event: { type: 'material_issued', sourceType: 'material_issue', sourceId: issue.id, valuePaise: sle.value_out_paise, inventoryKey: invKey(item.type) } });
+        else await this.posting.post(tx, { companyId, plantId, docDate, idempotencySuffix: String(sle.id), narration, event: { type: 'stock_adjustment', sourceType: 'material_issue', sourceId: issue.id, valuePaise: -sle.value_out_paise, inventoryKey: invKey(item.type) } });
       }
-      const m = wo.materials.find((x) => x.item_id === item.id);
+      const m = wo?.materials.find((x) => x.item_id === item.id);
       if (m) await tx.work_order_material.update({ where: { id: m.id }, data: { issued_qty: dec(num(m.issued_qty) + l.qty) } });
     }
-    const freshWo = await tx.work_order.findUniqueOrThrow({ where: { id: wo.id } });
-    await tx.work_order.update({ where: { id: wo.id }, data: { actual_cost: addCost(freshWo.actual_cost, 'material', total) } });
-    const updated = await tx.work_order_material.findMany({ where: { work_order_id: wo.id } });
-    const complete = updated.every((m) => num(m.issued_qty) >= num(m.required_qty) - 1e-9);
-    await this.bus.emit(tx, { type: complete ? 'work_order.material_issued' : 'work_order.material_partially_issued', companyId, plantId: wo.plant_id, entityType: 'work_order', entityId: wo.id, payload: { doc_no: wo.doc_no, issue_no: docNo, value_paise: total.toString() } });
+    if (wo) {
+      const freshWo = await tx.work_order.findUniqueOrThrow({ where: { id: wo.id } });
+      await tx.work_order.update({ where: { id: wo.id }, data: { actual_cost: addCost(freshWo.actual_cost, 'material', total) } });
+      const updated = await tx.work_order_material.findMany({ where: { work_order_id: wo.id } });
+      const complete = updated.every((m) => num(m.issued_qty) >= num(m.required_qty) - 1e-9);
+      await this.bus.emit(tx, { type: complete ? 'work_order.material_issued' : 'work_order.material_partially_issued', companyId, plantId, entityType: 'work_order', entityId: wo.id, payload: { doc_no: wo.doc_no, issue_no: docNo, value_paise: total.toString() } });
+    }
     return tx.material_issue.findUniqueOrThrow({ where: { id: issue.id }, include: { lines: true } });
   }
 
@@ -146,9 +157,25 @@ export class StoresService {
     const from = await tx.warehouse.findUniqueOrThrow({ where: { id: p.from_warehouse_id } });
     const to = await tx.warehouse.findUniqueOrThrow({ where: { id: p.to_warehouse_id } });
     if (from.kind === 'qc_hold' || to.kind === 'qc_hold') fail('qc_transfer', 'Stock moves in and out of QC hold only through inspection');
+    const item = await tx.item.findUniqueOrThrow({ where: { id: p.item_id } });
     const docNo = await this.series.next(tx, companyId, 'stock_transfer', from.plant_id, d(p.doc_date));
     const t = await tx.stock_transfer.create({ data: { company_id: companyId, doc_no: docNo, doc_date: d(p.doc_date), from_warehouse_id: from.id, to_warehouse_id: to.id, item_id: p.item_id, lot_id: p.lot_id, qty: dec(p.qty), created_by: actorId() } });
-    await this.stock.transfer(tx, { companyId, docDate: d(p.doc_date), refType: 'stock_transfer', refId: t.id, itemId: p.item_id, warehouseId: from.id, toWarehouseId: to.id, lotId: p.lot_id, qty: p.qty });
+    // A lot-tracked item moves lot by lot (oldest first), so each lot keeps its own balance.
+    const plan: Array<{ lotId: string | null; qty: number }> = [];
+    if (p.lot_id || item.tracking === 'none') plan.push({ lotId: p.lot_id ?? null, qty: p.qty });
+    else {
+      let need = p.qty;
+      for (const lot of await this.stock.availableLots(tx, item.id, from.id, !!item.shelf_life_days)) {
+        if (need <= 1e-9) break;
+        const take = Math.min(need, lot.qty);
+        plan.push({ lotId: lot.id, qty: take });
+        need = Math.round((need - take) * 10000) / 10000;
+      }
+      if (need > 1e-9) fail('insufficient_stock', `Short by ${need} ${item.uom} of ${item.code} in ${from.code} (held or rejected lots cannot be moved)`);
+    }
+    for (const pl of plan) {
+      await this.stock.transfer(tx, { companyId, docDate: d(p.doc_date), refType: 'stock_transfer', refId: t.id, itemId: p.item_id, warehouseId: from.id, toWarehouseId: to.id, lotId: pl.lotId, qty: pl.qty, idempotencyKey: plan.length > 1 ? `tr:${t.id}:${pl.lotId}` : undefined });
+    }
     // ASSUMPTION: transfers inside one GSTIN do not post (same inventory account); inter-GSTIN transfers use interstate_stock_transfer (not wired in v1 UI).
     await this.bus.emit(tx, { type: 'stock_transfer.done', companyId, plantId: from.plant_id, entityType: 'stock_transfer', entityId: t.id, payload: { doc_no: docNo } });
     return t;
@@ -157,7 +184,17 @@ export class StoresService {
   async scheduleCount(tx: Tx, companyId: string, p: { warehouse_id: string; doc_date: string; item_ids: string[] }) {
     const wh = await tx.warehouse.findUniqueOrThrow({ where: { id: p.warehouse_id } });
     const docNo = await this.series.next(tx, companyId, 'cycle_count', wh.plant_id, d(p.doc_date));
-    const lines = await Promise.all(p.item_ids.map(async (id) => ({ item_id: id, book_qty: dec(await this.stock.onHand(tx, id, wh.id)) })));
+    // One line per lot that holds stock (counts and adjustments are per lot), plus one for stock held without a lot.
+    const lines: Array<{ item_id: string; lot_id: string | null; book_qty: ReturnType<typeof dec> }> = [];
+    for (const id of p.item_ids) {
+      const perLot: Array<{ lot_id: string | null; qty: string | number | null }> = await tx.$queryRaw`
+        SELECT lot_id, SUM(qty_in) - SUM(qty_out) AS qty FROM stock_ledger_entry
+         WHERE item_id = ${id}::uuid AND warehouse_id = ${wh.id}::uuid GROUP BY lot_id`;
+      const held = perLot.filter((r) => r.lot_id && Math.abs(num(r.qty)) > 1e-9);
+      for (const r of held) lines.push({ item_id: id, lot_id: r.lot_id, book_qty: dec(num(r.qty)) });
+      const unlotted = num(perLot.find((r) => !r.lot_id)?.qty ?? 0);
+      if (!held.length || Math.abs(unlotted) > 1e-9) lines.push({ item_id: id, lot_id: null, book_qty: dec(unlotted) });
+    }
     const cc = await tx.cycle_count.create({ data: { company_id: companyId, doc_no: docNo, doc_date: d(p.doc_date), warehouse_id: wh.id, lines: { create: lines } }, include: { lines: true } });
     await this.bus.emit(tx, { type: 'cycle_count.scheduled', companyId, plantId: wh.plant_id, entityType: 'cycle_count', entityId: cc.id, payload: { doc_no: docNo, items: lines.length } });
     return cc;

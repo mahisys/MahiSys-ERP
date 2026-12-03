@@ -3,7 +3,7 @@ import { Fragment, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Button, Card, CardTitle, EmptyState, KpiCard, PageHeader, Pill, Row, Table, Tabs, formatDate, formatDayMonth, formatLakh, formatMoney, humanize, toPaise, useToast } from '@mahisys/ui';
 import { can, useApi, useMe } from '@/lib/hooks';
-import { CustomerReceipt, MatchLine, NewLedgerAccount, NewVoucher, PeriodsCard, ReverseVoucher, type BrsBank } from './forms';
+import { CustomerReceipt, MatchLine, NewBankAccount, NewLedgerAccount, NewVoucher, PeriodsCard, ReverseVoucher, type BrsBank } from './forms';
 import { post } from '@/lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { entityHref } from '@/lib/links';
@@ -45,7 +45,7 @@ function BankReco() {
     <>
       <Card flex={1} style={{ minWidth: 260 }}>
         <CardTitle>Bank accounts</CardTitle>
-        {(banks.data ?? []).length === 0 && <EmptyState title={banks.isLoading ? 'Loading…' : 'No bank accounts'} />}
+        {(banks.data ?? []).length === 0 && <EmptyState title={banks.isLoading ? 'Loading…' : 'No bank accounts yet'}>Press + Bank account at the top to add one. Receipts and payments need it.</EmptyState>}
         {(banks.data ?? []).map((x) => (
           <div key={x.id} className="li" style={{ cursor: 'pointer', fontWeight: bank?.id === x.id ? 700 : 400 }} onClick={() => setSel(x.id)}>
             <span>{x.bank_name}</span>
@@ -158,7 +158,7 @@ export default function AccountsPage() {
   const [tab, setTab] = useState<Tab>('tb');
   const [expand, setExpand] = useState(false);
   const [acct, setAcct] = useState<string | null>(null);
-  const [modal, setModal] = useState<'receipt' | 'voucher' | 'ledger' | null>(null);
+  const [modal, setModal] = useState<'receipt' | 'voucher' | 'ledger' | 'bank' | null>(null);
   const [reversing, setReversing] = useState<Voucher | null>(null);
   const me = useMe();
   const tb = useApi<Tb>('/accounts/trial-balance');
@@ -225,6 +225,7 @@ export default function AccountsPage() {
           <>
             {can(me.data, 'payment', 'create') && <Button variant="primary" onClick={() => setModal('receipt')}>+ Customer receipt</Button>}
             {can(me.data, 'voucher', 'create') && <Button onClick={() => setModal('voucher')}>+ Voucher</Button>}
+            {can(me.data, 'ledger_account', 'create') && <Button onClick={() => setModal('bank')}>+ Bank account</Button>}
             {can(me.data, 'ledger_account', 'create') && <Button onClick={() => setModal('ledger')}>+ Ledger account</Button>}
             <Link className="btn" href="/notes">Credit and debit notes</Link>
             <Link className="btn" href="/accounts/compliance">Compliance calendar</Link>
@@ -373,6 +374,7 @@ export default function AccountsPage() {
       {modal === 'receipt' && <CustomerReceipt open onClose={() => setModal(null)} />}
       {modal === 'voucher' && <NewVoucher open onClose={() => setModal(null)} />}
       {modal === 'ledger' && <NewLedgerAccount open onClose={() => setModal(null)} />}
+      {modal === 'bank' && <NewBankAccount open onClose={() => setModal(null)} />}
       <ReverseVoucher voucher={reversing} onClose={() => setReversing(null)} />
     </>
   );

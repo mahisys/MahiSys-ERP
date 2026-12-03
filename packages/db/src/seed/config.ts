@@ -104,7 +104,7 @@ export const LEDGERS: Array<[string, string, string, string | null, boolean, boo
   ['1111', 'WIP - Job Work', 'A-INV', 'wip_jobwork', false, false],
   ['1201', 'Trade Receivables (control)', 'A-DR', 'customer_receivable', true, false],
   ['1202', 'Inter-unit Receivable', 'A-DR', 'inter_unit_receivable', false, false],
-  ['1301', 'HDFC Bank Current A/c', 'A-BANK', 'bank', false, true],
+  ['1301', 'Bank Account (Current)', 'A-BANK', 'bank', false, true],
   ['1401', 'CGST Input', 'A-TAX', 'gst_input_cgst', false, false],
   ['1402', 'SGST Input', 'A-TAX', 'gst_input_sgst', false, false],
   ['1403', 'IGST Input', 'A-TAX', 'gst_input_igst', false, false],

@@ -31,7 +31,9 @@ body{font-family:Inter,sans-serif;font-size:15px;color:#141A33;background:#F3F5F
 .bell:after{content:'';position:absolute;right:9px;top:9px;width:7px;height:7px;border-radius:50%;background:#E0364C}
 .av{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#6A5CF0,#3B2FD9);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
 .page{flex:1;padding:24px 28px;display:flex;flex-direction:column;gap:16px;min-height:0}
-.ph{display:flex;justify-content:space-between;align-items:center}
+.ph{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.ph>div:first-child{min-width:240px;flex:1 1 280px}
+.ph .btns{flex-wrap:wrap;justify-content:flex-end}
 h1{font-family:'Space Grotesk';font-size:26px;font-weight:700;letter-spacing:-.3px}
 .sub{color:#6B7499;font-size:14px;margin-top:3px}
 .btns{display:flex;gap:10px}

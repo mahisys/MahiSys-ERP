@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button, EmptyState, Modal, Pill, formatQty, unitLabel } from '@mahisys/ui';
 import { Field, Select } from '@/components/Field';
 import type { Paged } from '@/lib/api';
-import { istToday, useAction, useApi, useLookup } from '@/lib/hooks';
+import { istToday, useAction, useApi, useLookup, usePlantId } from '@/lib/hooks';
 import { parseQty } from '@/lib/notes';
 import type { DocRow } from '@/lib/types';
 import { Cell, Fields, n, round4 } from '../purchase/shared';
@@ -18,6 +18,10 @@ interface Lot { id: string; lot_no: string; heat_no: string | null; qty: number;
 export function IssueMaterial({ open, onClose, stock, workOrderId }: { open: boolean; onClose: () => void; stock: StockRow[]; workOrderId?: string }) {
   const items = useLookup('item');
   const warehouses = useLookup('warehouse');
+  const plantId = usePlantId();
+  const [mode, setMode] = useState<'wo' | 'dept'>('wo');
+  const [dept, setDept] = useState('');
+  const [dLines, setDLines] = useState<Array<{ item_id: string; qty: string }>>([{ item_id: '', qty: '' }]);
   const [woId, setWoId] = useState(workOrderId ?? '');
   const [whId, setWhId] = useState('');
   const [qty, setQty] = useState<Record<string, string>>({});
@@ -34,17 +38,38 @@ export function IssueMaterial({ open, onClose, stock, workOrderId }: { open: boo
     return { m, q, avail, short: q > avail + 1e-9 };
   });
   const used = rows.filter((r) => r.q > 0);
+  const deptRows = dLines.map((l) => ({ ...l, q: parseQty(l.qty), avail: stock.filter((x) => x.item_id === l.item_id && x.warehouse_id === whId).reduce((a, x) => a + x.qty, 0) }));
+  const deptUsed = deptRows.filter((l) => l.item_id && l.q > 0);
+  const deptShort = deptRows.some((l) => l.item_id && l.q > l.avail + 1e-9);
   const save = useAction<void, { doc_no: string }>(() => '/stores/issues', {
-    body: () => ({ work_order_id: woId, warehouse_id: whId || undefined, doc_date: istToday(), lines: used.map((r) => ({ item_id: r.m.item_id, qty: r.q })) }),
-    invalidate: ['/stores', '/production'],
-    success: (r) => `Issue ${r.doc_no} saved. Stock is moved to ${wo.data?.doc_no ?? 'the work order'}.`,
+    body: () => (mode === 'wo'
+      ? { work_order_id: woId, warehouse_id: whId || undefined, doc_date: istToday(), lines: used.map((r) => ({ item_id: r.m.item_id, qty: r.q })) }
+      : { department: dept.trim(), plant_id: plantId, warehouse_id: whId || undefined, doc_date: istToday(), lines: deptUsed.map((l) => ({ item_id: l.item_id, qty: l.q })) }),
+    invalidate: ['/stores', '/production', '/accounts'],
+    success: (r) => (mode === 'wo' ? `Issue ${r.doc_no} saved. Stock is moved to ${wo.data?.doc_no ?? 'the work order'}.` : `Issue ${r.doc_no} saved. The cost is booked as an expense for ${dept.trim()}.`),
   });
+  const canSave = mode === 'wo' ? !!woId && used.length > 0 && !rows.some((r) => r.short) : !!dept.trim() && !!plantId && deptUsed.length > 0 && !deptShort;
   return (
-    <Modal open={open} title="Issue material" onClose={onClose} actions={<Button variant="primary" disabled={!woId || !used.length || rows.some((r) => r.short) || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: onClose })}>{save.isPending ? 'Saving…' : 'Issue material'}</Button>}>
-      <Field label="Work order" id="is-wo"><Select id="is-wo" value={woId} onChange={setWoId} options={(wos.data?.data ?? []).map((w) => ({ value: w.id, label: `${w.doc_no} · ${items.code(w.item_id)}` }))} placeholder="Choose a released work order…" /></Field>
+    <Modal open={open} title="Issue material" onClose={onClose} actions={<Button variant="primary" disabled={!canSave || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: onClose })}>{save.isPending ? 'Saving…' : 'Issue material'}</Button>}>
+      <Field label="Issue to" id="is-mode"><Select id="is-mode" value={mode} onChange={(v) => setMode(v as 'wo' | 'dept')} options={[{ value: 'wo', label: 'A work order (material for production)' }, { value: 'dept', label: 'A department (consumables, spares, tools)' }]} /></Field>
+      {mode === 'wo' && <Field label="Work order" id="is-wo"><Select id="is-wo" value={woId} onChange={setWoId} options={(wos.data?.data ?? []).map((w) => ({ value: w.id, label: `${w.doc_no} · ${items.code(w.item_id)}` }))} placeholder="Choose a released work order…" /></Field>}
       <Field label="Issue from" id="is-wh"><Select id="is-wh" value={whId} onChange={setWhId} options={stores.map((w) => ({ value: w.id, label: `${w.name} (${w.code})` }))} /></Field>
-      {woId && wo.data && pending.length === 0 && <EmptyState title="All material issued">Everything on the bill of materials for {wo.data.doc_no} has been issued.</EmptyState>}
-      {rows.map((r) => (
+      {mode === 'dept' && (
+        <>
+          <Field label="Department" id="is-dept"><input id="is-dept" className="inp" value={dept} onChange={(e) => setDept(e.target.value)} placeholder="Maintenance, Tool room, Quality…" /></Field>
+          {deptRows.map((l, i) => (
+            <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+              <Field label="Item" id={`is-di-${i}`}><Select id={`is-di-${i}`} value={l.item_id} onChange={(v) => setDLines(dLines.map((x, j) => (j === i ? { ...x, item_id: v } : x)))} options={items.rows.map((it) => ({ value: it.id, label: `${it.code} · ${it.name}` }))} placeholder="Choose an item…" /></Field>
+              <Field label={l.item_id ? `Qty (in store ${formatQty(l.avail)})` : 'Qty'} id={`is-dq-${i}`}><input id={`is-dq-${i}`} className="inp" inputMode="decimal" value={l.qty} onChange={(e) => setDLines(dLines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} style={l.item_id && l.q > l.avail + 1e-9 ? { borderColor: '#E0364C' } : undefined} /></Field>
+            </div>
+          ))}
+          <Button onClick={() => setDLines([...dLines, { item_id: '', qty: '' }])}>+ Add another item</Button>
+          {deptShort && <div className="note pr">Not enough stock for a line. Lower the quantity.</div>}
+          <div className="note pb" style={{ marginTop: 8 }}>The cost goes straight to expense (Stock Adjustment account) because there is no work order to absorb it.</div>
+        </>
+      )}
+      {mode === 'wo' && woId && wo.data && pending.length === 0 && <EmptyState title="All material issued">Everything on the bill of materials for {wo.data.doc_no} has been issued.</EmptyState>}
+      {mode === 'wo' && rows.map((r) => (
         <div key={r.m.id} style={{ borderBottom: '1px solid #EEF1F8', paddingBottom: 4, marginBottom: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <b>{items.code(r.m.item_id)} <small style={{ color: '#6B7499', fontWeight: 400 }}>{items.name(r.m.item_id)}</small></b>
@@ -55,8 +80,8 @@ export function IssueMaterial({ open, onClose, stock, workOrderId }: { open: boo
           </Field>
         </div>
       ))}
-      {rows.some((r) => r.short) && <div className="note pr">Not enough released stock for a line. Lower the quantity; held or rejected lots cannot be issued.</div>}
-      <div className="note pb" style={{ marginTop: 8 }}>Lots are taken oldest first (earliest expiry first for shelf-life items). Issues go against a work order; for general department use, raise a work order or ask the stores head.</div>
+      {mode === 'wo' && rows.some((r) => r.short) && <div className="note pr">Not enough released stock for a line. Lower the quantity; held or rejected lots cannot be issued.</div>}
+      <div className="note pb" style={{ marginTop: 8 }}>Lots are taken oldest first (earliest expiry first for shelf-life items). </div>
     </Modal>
   );
 }
