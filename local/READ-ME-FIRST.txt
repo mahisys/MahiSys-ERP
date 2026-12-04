@@ -1,0 +1,17 @@
+MahiSys ERP on your own PC
+==========================
+ONE-TIME SETUP (about 15 minutes, only once)
+1. Install "Docker Desktop" for Windows: https://www.docker.com/products/docker-desktop
+   Click Download, run it, keep clicking Next / Accept. Restart the PC when it asks.
+2. After restart, open "Docker Desktop" from the Start menu. Wait until it says "Engine running".
+
+EVERY TIME YOU WANT TO USE THE APP
+1. Open Docker Desktop (wait for "Engine running").
+2. Double-click START-MAHISYS.bat (in this folder).
+   First time: wait 20-30 minutes. After that: under 1 minute.
+3. Your browser opens by itself.
+   Email:    rahul@precision.example
+   Password: mahisys123
+
+TO STOP: double-click STOP-MAHISYS.bat
+Your data stays saved on this PC.
