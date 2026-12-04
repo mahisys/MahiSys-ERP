@@ -24,13 +24,29 @@ echo Step 1 of 3: building and starting the app.
 echo The FIRST time this takes 20 to 30 minutes. Next times it takes under 1 minute.
 echo Do not close this window.
 echo.
-docker compose --profile app up -d --build
+set COMPOSE_PARALLEL_LIMIT=1
+docker compose --profile app build migrate
+if errorlevel 1 goto failed
+docker compose --profile app build api
+if errorlevel 1 goto failed
+docker compose --profile app build web
+if errorlevel 1 goto failed
+docker compose --profile app up -d
 if errorlevel 1 (
   echo.
   echo Something went wrong while starting. Take a photo of this window and send it.
   pause
   exit /b 1
 )
+goto step2
+:failed
+echo.
+echo Something went wrong while building. If Docker Desktop shows an error box, click Quit,
+echo open Docker Desktop again, wait for "Engine running", and double-click this file again.
+echo It continues from where it stopped.
+pause
+exit /b 1
+:step2
 echo.
 echo Step 2 of 3: loading the sample company (only the first time).
 docker compose --profile app run --rm migrate node dist/seed/index.js >nul 2>&1
