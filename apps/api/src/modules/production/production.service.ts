@@ -78,9 +78,22 @@ export class ProductionService {
 
   /** Release: job cards with QR for every routing operation, issue list to stores (SPEC §11 B). */
   async release(tx: Tx, woId: string) {
-    const wo = await tx.work_order.findUniqueOrThrow({ where: { id: woId }, include: { materials: true } });
+    let wo = await tx.work_order.findUniqueOrThrow({ where: { id: woId }, include: { materials: true } });
     if (wo.status !== 'draft') fail('wo_state', `Work order ${wo.doc_no} is already ${wo.status}`);
-    if (!wo.routing_id) fail('no_routing', 'Item has no released routing');
+    if (!wo.routing_id || !wo.bom_id) {
+      // A draft made before the BOM/routing were released picks up the released ones now.
+      const routing = wo.routing_id ? null : await tx.routing.findFirst({ where: { item_id: wo.item_id, status: 'released' } });
+      const bom = wo.bom_id ? null : await tx.bom.findFirst({ where: { item_id: wo.item_id, status: 'released' }, include: { lines: true } });
+      if (routing || bom) {
+        if (bom && !wo.materials.length) {
+          await tx.work_order_material.createMany({
+            data: bom.lines.filter((l) => l.line_kind !== 'by_product' && l.line_kind !== 'jobwork').map((l) => ({ work_order_id: wo.id, item_id: l.child_item_id, required_qty: dec((num(wo.qty) * num(l.qty) * (1 + num(l.scrap_percent) / 100)) / num(bom.base_qty)), uom: l.uom })),
+          });
+        }
+        wo = await tx.work_order.update({ where: { id: wo.id }, data: { routing_id: routing?.id ?? wo.routing_id, bom_id: bom?.id ?? wo.bom_id }, include: { materials: true } });
+      }
+    }
+    if (!wo.routing_id) fail('no_routing', 'This item has no released routing. Open the item in Engineering, add the routing, then press Release again.');
     const ops = await tx.routing_operation.findMany({ where: { routing_id: wo.routing_id! }, orderBy: { seq: 'asc' } });
     const drawing = await tx.drawing_revision.findFirst({ where: { status: 'released', drawing: { item_id: wo.item_id } } });
     for (const [i, o] of ops.entries()) {

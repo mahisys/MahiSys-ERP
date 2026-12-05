@@ -29,6 +29,11 @@ export class EinvoiceService {
     private readonly clock: Clock,
   ) {}
 
+  /** Which GSP is connected. `mock` means IRNs are test values that are NOT registered on the GST portal. */
+  adapterName(): string {
+    return this.gsp.name;
+  }
+
   async applicable(tx: Tx | PrismaService, companyId: string) {
     const c = await tx.company.findUniqueOrThrow({ where: { id: companyId } });
     return c.einvoice_applicable;

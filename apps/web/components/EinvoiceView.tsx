@@ -60,6 +60,7 @@ export function EinvoiceView({ id }: { id: string }) {
   const monthStart = `${istToday().slice(0, 8)}01`;
   const gstr1 = useApi<{ b2b: { val_paise: string }[]; needs_verification?: boolean }>('/gst/gstr1', { from: monthStart, to: istToday() });
   const noIrn = useApi<{ doc_no?: string; age_days?: number }[]>('/dispatch/einvoice/without-irn');
+  const mode = useApi<{ adapter: string; live: boolean }>('/dispatch/einvoice/mode');
   const [cancel, setCancel] = useState(false);
   const [reason, setReason] = useState({ code: '', remark: '' });
   const retry = useAction<void>(() => `/dispatch/invoices/${id}/retry-irn`, { body: () => ({}), invalidate: ['/dispatch'], success: 'IRN request sent again.' });
@@ -97,7 +98,7 @@ export function EinvoiceView({ id }: { id: string }) {
         sub={[customers.name(d.customer_id), `${d.doc_type === 'INV' ? 'Tax invoice' : d.doc_type === 'CRN' ? 'Credit note' : humanize(d.doc_type)} dated ${formatDate(d.doc_date)}`].join(' · ')}
         pills={
           <>
-            <Pill tone={ip.tone}>{d.einvoice_status === 'generated' ? 'IRN generated · live' : ip.label}</Pill>
+            <Pill tone={ip.tone}>{d.einvoice_status === 'generated' ? (mode.data?.live ? 'IRN generated · live' : 'TEST IRN · not on GST portal') : ip.label}</Pill>
             {e?.signed_qr && <Pill tone="c">Signed QR on invoice</Pill>}
             {ewb ? <Pill tone="b">E-way bill linked</Pill> : <Pill tone="n">No e-way bill</Pill>}
           </>

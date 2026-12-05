@@ -883,6 +883,12 @@ export class DispatchController {
     return this.prisma.tx((tx) => this.dispatch.recordPod(tx, id, body?.file_id));
   }
 
+  @Get('einvoice/mode') @Permission('invoice', 'view')
+  mode() {
+    const adapter = this.einvoice.adapterName();
+    return { adapter, live: adapter !== 'mock' };
+  }
+
   @Get('einvoice/without-irn') @Permission('invoice', 'view')
   withoutIrn() {
     return this.einvoice.withoutIrn(actor().companyId);
