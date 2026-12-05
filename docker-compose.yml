@@ -1,0 +1,53 @@
+# Local stack. `docker compose up -d` starts the backing services for development.
+# `docker compose --profile app up --build` also builds and runs the same images used on Google Cloud.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: mahisys
+      POSTGRES_PASSWORD: mahisys
+      POSTGRES_DB: mahisys_erp
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mahisys"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+
+  migrate:
+    profiles: ["app"]
+    build: { context: ., dockerfile: deploy/docker/api.Dockerfile, target: migrate }
+    environment:
+      DATABASE_URL: postgresql://mahisys:mahisys@postgres:5432/mahisys_erp
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    profiles: ["app"]
+    build: { context: ., dockerfile: deploy/docker/api.Dockerfile, target: runtime }
+    environment:
+      DATABASE_URL: postgresql://mahisys:mahisys@postgres:5432/mahisys_erp
+      SECRETS_KEY: ${SECRETS_KEY:-local-dev-secret-key-change-me-0123456789}
+      WEB_ORIGIN: http://localhost:3000
+      STORAGE_ADAPTER: local
+      FILES_DIR: /data/files
+      ALLOW_MOCK_ADAPTERS: "true"
+    volumes: [files:/data/files]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    ports: ["4000:8080"]
+
+  web:
+    profiles: ["app"]
+    build: { context: ., dockerfile: deploy/docker/web.Dockerfile }
+    environment:
+      API_INTERNAL_URL: http://api:8080
+    depends_on: [api]
+    ports: ["3000:8080"]
+
+volumes:
+  pgdata:
+  files:

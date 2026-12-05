@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/.next
+**/generated
+**/.files
+**/coverage
+.git
+.env
+**/.env
+deploy/customers
+backups
+e2e
+design/png

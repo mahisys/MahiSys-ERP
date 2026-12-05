@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{title}} {{doc_no}}</title>
+<style>
+  /* Print template for tax invoices and credit notes (SPEC §5). Colours are the design tokens. */
+  @page { size: A4; margin: 12mm 11mm 14mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Inter, "Noto Sans", Arial, sans-serif; font-size: 9.5pt; color: #141A33; }
+  h1 { font-size: 15pt; letter-spacing: .3px; color: #0B1D66; }
+  .m { color: #6B7499; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0B1D66; padding-bottom: 8px; }
+  .co .name { font-size: 12.5pt; color: #0B1D66; font-weight: 700; }
+  .co div, .doc div { line-height: 1.45; }
+  .doc { text-align: right; }
+  .tag { display: inline-block; border: 1px solid #0B1D66; color: #0B1D66; font-size: 8pt; font-weight: 700; letter-spacing: 1px; padding: 2px 6px; border-radius: 4px; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0; border: 1px solid #E4E8F3; border-radius: 6px; margin-top: 8px; }
+  .grid > div { padding: 7px 9px; border-right: 1px solid #E4E8F3; line-height: 1.45; }
+  .grid > div:last-child { border-right: none; }
+  .lbl { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .6px; color: #6B7499; margin-bottom: 2px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { background: #F3F5FB; color: #6B7499; font-size: 7.5pt; text-transform: uppercase; letter-spacing: .5px; text-align: left; padding: 5px 6px; border-bottom: 1px solid #E4E8F3; }
+  td { padding: 5px 6px; border-bottom: 1px solid #EEF1F8; vertical-align: top; }
+  .n { text-align: right; white-space: nowrap; }
+  tfoot td { border-bottom: none; }
+  .tot td { font-weight: 700; font-size: 10.5pt; border-top: 1.5px solid #0B1D66; }
+  .words { margin-top: 6px; padding: 6px 9px; border: 1px solid #E4E8F3; border-radius: 6px; }
+  .bottom { display: flex; gap: 10px; margin-top: 8px; align-items: stretch; }
+  .irn { flex: 1; border: 1px solid #E4E8F3; border-radius: 6px; padding: 7px 9px; display: flex; gap: 10px; align-items: center; word-break: break-all; }
+  .irn svg { width: 31mm; height: 31mm; flex: none; }
+  .sign { width: 62mm; border: 1px solid #E4E8F3; border-radius: 6px; padding: 7px 9px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+  .small { font-size: 7.5pt; line-height: 1.4; }
+  .note { margin-top: 6px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="co">
+      <div class="name">{{seller.legal_name}}</div>
+      <div>{{seller.address}}, {{seller.pincode}}</div>
+      <div>GSTIN <b>{{seller.gstin}}</b> · State {{seller.state_name}} ({{seller.state_code}})</div>
+      {{#if seller.pan}}<div class="m">PAN {{seller.pan}}{{#if seller.cin}} · CIN {{seller.cin}}{{/if}}</div>{{/if}}
+    </div>
+    <div class="doc">
+      <h1>{{title}}</h1>
+      <div class="tag">{{copy_label}}</div>
+      <div style="margin-top:6px">No. <b>{{doc_no}}</b></div>
+      <div>Date <b>{{doc_date}}</b></div>
+      {{#if due_date}}<div class="m">Due {{due_date}}</div>{{/if}}
+    </div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="lbl">Bill to</div>
+      <b>{{buyer.name}}</b>
+      <div>{{buyer.address}}{{#if buyer.pincode}}, {{buyer.pincode}}{{/if}}</div>
+      <div>GSTIN <b>{{buyer.gstin}}</b></div>
+      <div class="m">State code {{buyer.state_code}}</div>
+    </div>
+    <div>
+      <div class="lbl">Ship to</div>
+      <b>{{ship_to.name}}</b>
+      <div>{{ship_to.address}}</div>
+      <div class="lbl" style="margin-top:6px">Place of supply</div>
+      <div>{{place_of_supply}}{{#if reverse_charge}} · Reverse charge: Yes{{/if}}</div>
+    </div>
+    <div>
+      <div class="lbl">Reference</div>
+      {{#if against}}<div>Against invoice <b>{{against}}</b></div>{{/if}}
+      {{#if reason}}<div>Reason: {{reason}}</div>{{/if}}
+      {{#if so_no}}<div>Order {{so_no}}</div>{{/if}}
+      {{#if customer_po}}<div>Your PO {{customer_po}}</div>{{/if}}
+      {{#if transport.vehicle_no}}<div>Vehicle {{transport.vehicle_no}}</div>{{/if}}
+      {{#if transport.transporter_name}}<div>{{transport.transporter_name}}{{#if transport.lr_no}} · LR {{transport.lr_no}}{{/if}}</div>{{/if}}
+      {{#if eway.ewb_no}}<div>E-way bill <b>{{eway.ewb_no}}</b> · valid till {{eway.valid_until}}</div>{{/if}}
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:4%">#</th><th>Description</th><th>HSN</th><th class="n">Qty</th><th class="n">Rate ₹</th><th class="n">Taxable ₹</th><th class="n">GST</th>
+        {{#if intra}}<th class="n">CGST ₹</th><th class="n">SGST ₹</th>{{/if}}{{#if inter}}<th class="n">IGST ₹</th>{{/if}}
+        <th class="n">Amount ₹</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each lines}}
+      <tr>
+        <td>{{@index}}</td><td><b>{{description}}</b>{{#if customer_part_no}}<div class="m small">Your part {{customer_part_no}}</div>{{/if}}{{#if lot_no}}<div class="m small">Lot {{lot_no}}{{#if heat_no}} · Heat {{heat_no}}{{/if}}</div>{{/if}}</td>
+        <td>{{hsn}}</td><td class="n">{{qty}} {{uom}}</td><td class="n">{{rate}}</td><td class="n">{{taxable}}</td><td class="n">{{gst_rate}}%</td>
+        {{#if intra}}<td class="n">{{cgst}}</td><td class="n">{{sgst}}</td>{{/if}}{{#if inter}}<td class="n">{{igst}}</td>{{/if}}
+        <td class="n">{{amount}}</td>
+      </tr>
+      {{/each}}
+    </tbody>
+    <tfoot>
+      <tr><td colspan="5" class="n m">Taxable value</td><td class="n">{{totals.taxable}}</td><td></td>{{#if intra}}<td class="n">{{totals.cgst}}</td><td class="n">{{totals.sgst}}</td>{{/if}}{{#if inter}}<td class="n">{{totals.igst}}</td>{{/if}}<td class="n">{{totals.before_round}}</td></tr>
+      {{#if totals.has_round_off}}<tr><td colspan="{{totals.label_span}}" class="n m">Round off</td><td class="n">{{totals.round_off}}</td></tr>{{/if}}
+      <tr class="tot"><td colspan="{{totals.label_span}}" class="n">{{total_label}}</td><td class="n">₹{{totals.total}}</td></tr>
+    </tfoot>
+  </table>
+  <div class="words"><span class="lbl">Amount in words</span><br><b>{{total_words}}</b></div>
+
+  <table>
+    <thead><tr><th>HSN / SAC</th><th class="n">Taxable ₹</th><th class="n">Rate</th>{{#if intra}}<th class="n">CGST ₹</th><th class="n">SGST ₹</th>{{/if}}{{#if inter}}<th class="n">IGST ₹</th>{{/if}}<th class="n">Total tax ₹</th></tr></thead>
+    <tbody>
+      {{#each hsn_summary}}<tr><td>{{hsn}}</td><td class="n">{{taxable}}</td><td class="n">{{rate}}%</td>{{#if intra}}<td class="n">{{cgst}}</td><td class="n">{{sgst}}</td>{{/if}}{{#if inter}}<td class="n">{{igst}}</td>{{/if}}<td class="n">{{tax}}</td></tr>{{/each}}
+    </tbody>
+  </table>
+
+  <div class="bottom">
+    <div class="irn">
+      {{#if qr_svg}}{{{qr_svg}}}{{/if}}
+      <div class="small">
+        {{#if irn}}<div class="lbl">IRN</div><div>{{irn}}</div><div style="margin-top:4px">Ack No. <b>{{ack_no}}</b> · Ack Date {{ack_date}}</div>{{/if}}
+        {{#if no_irn_note}}<div>{{no_irn_note}}</div>{{/if}}
+        {{#if bank.name}}<div style="margin-top:6px"><span class="lbl">Bank</span><br>{{bank.name}} · A/c {{bank.account}} · IFSC {{bank.ifsc}}</div>{{/if}}
+        <div class="m note">{{declaration}}</div>
+      </div>
+    </div>
+    <div class="sign">
+      <div class="small m">Certified that the particulars given above are true and correct.</div>
+      <div><div class="small">For <b>{{seller.legal_name}}</b></div><div style="height:16mm"></div><div class="small m">Authorised signatory</div></div>
+    </div>
+  </div>
+  <div class="small m note">Subject to {{jurisdiction}} jurisdiction. This is a computer-generated document. {{#if irn}}E-invoice verified with the invoice registration portal.{{/if}}</div>
+</body>
+</html>
