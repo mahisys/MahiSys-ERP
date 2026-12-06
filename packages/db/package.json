@@ -1,0 +1,30 @@
+{
+  "name": "@mahisys/db",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "generate": "prisma generate",
+    "build": "prisma generate && tsc -p tsconfig.json && mkdir -p dist/seed/templates && cp src/seed/templates/*.html dist/seed/templates/",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "migrate": "prisma migrate deploy",
+    "migrate:dev": "prisma migrate dev",
+    "seed": "ts-node --transpile-only src/seed/index.ts",
+    "test": "echo 'db: covered by api integration tests'"
+  },
+  "dependencies": {
+    "@prisma/client": "6.1.0",
+    "@mahisys/domain": "workspace:*",
+    "argon2": "0.41.1"
+  },
+  "devDependencies": {
+    "prisma": "6.1.0",
+    "typescript": "5.6.3",
+    "ts-node": "10.9.2",
+    "@types/node": "22.10.2"
+  },
+  "prisma": {
+    "schema": "prisma/schema.prisma"
+  }
+}

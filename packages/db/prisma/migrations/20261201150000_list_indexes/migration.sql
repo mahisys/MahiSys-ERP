@@ -1,0 +1,32 @@
+-- List performance (SPEC §14: list pages under 1.5 s at 100,000 rows).
+-- Lists filter by company and sort by date / status; these indexes serve both.
+CREATE INDEX IF NOT EXISTS sales_order_company_date_idx ON "sales_order" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS purchase_order_company_date_idx ON "purchase_order" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS invoice_company_date_idx ON "invoice" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS grn_company_date_idx ON "grn" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS indent_company_date_idx ON "indent" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS work_order_company_date_idx ON "work_order" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS vendor_bill_company_date_idx ON "vendor_bill" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS jobwork_challan_company_date_idx ON "jobwork_challan" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS ncr_company_date_idx ON "ncr" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS enquiry_company_date_idx ON "enquiry" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS quotation_company_date_idx ON "quotation" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS gate_entry_company_date_idx ON "gate_entry" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS material_issue_company_date_idx ON "material_issue" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS inspection_record_company_date_idx ON "inspection_record" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS payment_company_date_idx ON "payment" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS voucher_company_date_idx ON "voucher" (company_id, doc_date DESC);
+CREATE INDEX IF NOT EXISTS sales_order_company_status_idx ON "sales_order" (company_id, status);
+CREATE INDEX IF NOT EXISTS purchase_order_company_status_idx ON "purchase_order" (company_id, status);
+CREATE INDEX IF NOT EXISTS invoice_company_status_idx ON "invoice" (company_id, status);
+CREATE INDEX IF NOT EXISTS work_order_company_status_idx ON "work_order" (company_id, status);
+CREATE INDEX IF NOT EXISTS vendor_bill_company_status_idx ON "vendor_bill" (company_id, status);
+CREATE INDEX IF NOT EXISTS jobwork_challan_company_status_idx ON "jobwork_challan" (company_id, status);
+CREATE INDEX IF NOT EXISTS ncr_company_status_idx ON "ncr" (company_id, status);
+CREATE INDEX IF NOT EXISTS indent_company_status_idx ON "indent" (company_id, status);
+CREATE INDEX IF NOT EXISTS task_owner_open_idx ON task (owner_user_id, due_at) WHERE status IN ('open', 'acknowledged');
+CREATE INDEX IF NOT EXISTS task_timers_idx ON task (next_reminder_at) WHERE status IN ('open', 'acknowledged');
+CREATE INDEX IF NOT EXISTS task_escalation_idx ON task (next_escalation_at) WHERE status IN ('open', 'acknowledged');
+CREATE INDEX IF NOT EXISTS outbox_pending_idx ON outbox_event (occurred_at) WHERE dispatched_at IS NULL;
+CREATE INDEX IF NOT EXISTS voucher_line_company_date_idx ON voucher_line (company_id, doc_date);
+CREATE INDEX IF NOT EXISTS sle_company_item_idx ON stock_ledger_entry (company_id, item_id, warehouse_id);
