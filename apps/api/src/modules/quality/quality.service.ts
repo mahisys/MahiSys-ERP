@@ -105,7 +105,8 @@ export class QualityService implements OnModuleInit {
       },
     });
     void result;
-    const target = stage === 'incoming' ? await this.stores.warehouseOfKind(tx, plantId, 'stores') : await this.stores.warehouseOfKind(tx, plantId, 'fg');
+    // Bought-in parts and semi-finished parts (components for the next work order) go to Stores; finished goods go to FG.
+    const target = stage === 'incoming' || item.type === 'semi_finished' ? await this.stores.warehouseOfKind(tx, plantId, 'stores') : await this.stores.warehouseOfKind(tx, plantId, 'fg');
     const rejectedWh = await this.stores.warehouseOfKind(tx, plantId, 'rejected');
     let ncr: any = null;
     if (i.accepted_qty > 0) {
