@@ -1,5 +1,6 @@
 export * from './gsp/types';
 export * from './gsp/mock';
+export * from './gsp/nic';
 export * from './messaging/types';
 export * from './messaging/mock';
 export * from './hrms/types';

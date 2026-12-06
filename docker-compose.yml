@@ -35,6 +35,14 @@ services:
       STORAGE_ADAPTER: local
       FILES_DIR: /data/files
       ALLOW_MOCK_ADAPTERS: "true"
+      # Live GST e-invoice (NIC). Leave unset to keep the TEST IRN connector.
+      GSP_ADAPTER: ${GSP_ADAPTER:-mock}
+      NIC_BASE_URL: ${NIC_BASE_URL:-}
+      NIC_CLIENT_ID: ${NIC_CLIENT_ID:-}
+      NIC_CLIENT_SECRET: ${NIC_CLIENT_SECRET:-}
+      NIC_USERNAME: ${NIC_USERNAME:-}
+      NIC_PASSWORD: ${NIC_PASSWORD:-}
+      NIC_PUBLIC_KEY_PEM: ${NIC_PUBLIC_KEY_PEM:-}
     volumes: [files:/data/files]
     depends_on:
       migrate: { condition: service_completed_successfully }

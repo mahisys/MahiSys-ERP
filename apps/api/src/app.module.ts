@@ -1,7 +1,7 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { randomUUID } from 'crypto';
-import { MockGspAdapter, NullHrmsAdapter, messagingFromEnv, storageFromEnv } from '@mahisys/integrations';
+import { MockGspAdapter, NullHrmsAdapter, nicFromEnv, messagingFromEnv, storageFromEnv } from '@mahisys/integrations';
 import { HRMS_ADAPTER, HrmsSyncService } from './modules/platform/hrms-sync.service';
 import * as path from 'path';
 import { FilesController, STORAGE } from './modules/files/files.controller';
@@ -72,7 +72,7 @@ import { InvoicePrintService } from './modules/print/invoice-print.service';
     PurchaseService, QualityService, SalesService, PlanningService, ProductionService, JobworkService, MaintenanceService, DispatchService,
     EinvoiceService, FinanceService, DashboardService, ImportService, BankRecoService, NotesService, CapaService, RfqService, ReportService, HrmsSyncService, PdfService, InvoicePrintService,
     // Adapters: mock until MahiSys picks providers (SPEC §18 decisions 4 and 5).
-    { provide: GSP_ADAPTER, useFactory: (clock: Clock) => new MockGspAdapter(() => clock.now()), inject: [Clock] },
+    { provide: GSP_ADAPTER, useFactory: (clock: Clock) => (process.env.GSP_ADAPTER === 'nic' ? nicFromEnv() : new MockGspAdapter(() => clock.now())), inject: [Clock] },
     // WhatsApp (Meta Cloud API), SMS (MSG91), email (SMTP) from env; mock when not configured.
     { provide: MESSAGING_ADAPTERS, useFactory: () => messagingFromEnv(process.env) },
     // Files: Cloud Storage on Google Cloud (STORAGE_ADAPTER=gcs, GCS_BUCKET), local disk otherwise (FILES_DIR).
